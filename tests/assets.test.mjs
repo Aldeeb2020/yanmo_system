@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { Accounts } from '../yanmu/auth.mjs';
-import { fileRootFor } from '../yanmu/file_snapshot.mjs';
-import { FileStorage } from '../yanmu/file_storage.mjs';
-import { Store } from '../yanmu/store.mjs';
+import { Accounts } from '../yanmu/features/accounts/service.mjs';
+import { fileRootFor } from '../yanmu/files/snapshot.mjs';
+import { FileStorage } from '../yanmu/files/storage.mjs';
+import { Store } from '../yanmu/db/store.mjs';
 import { Client, dateAfter, fixtures, runCli, workspace } from './helpers.mjs';
 
 const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { writeAttendanceWorkbook, xlsxType } from '../yanmu/attendance_workbook.mjs';
-import { CaseFiles } from '../yanmu/case_files.mjs';
-import { fileRootFor } from '../yanmu/file_snapshot.mjs';
-import { FileStorage } from '../yanmu/file_storage.mjs';
-import { Store } from '../yanmu/store.mjs';
+import { writeAttendanceWorkbook, xlsxType } from '../yanmu/formats/workbook.mjs';
+import { CaseFiles } from '../yanmu/features/cases/files.mjs';
+import { fileRootFor } from '../yanmu/files/snapshot.mjs';
+import { FileStorage } from '../yanmu/files/storage.mjs';
+import { Store } from '../yanmu/db/store.mjs';
 import { workspace } from './helpers.mjs';
 
 test('stage Office attachments keep their validated format and physical filename extension', (t) => {

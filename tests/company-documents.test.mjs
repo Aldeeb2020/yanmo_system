@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { Accounts } from '../yanmu/auth.mjs';
-import { Assets } from '../yanmu/assets.mjs';
-import { fileRootFor } from '../yanmu/file_snapshot.mjs';
-import { Store } from '../yanmu/store.mjs';
+import { Accounts } from '../yanmu/features/accounts/service.mjs';
+import { Assets } from '../yanmu/features/assets/service.mjs';
+import { fileRootFor } from '../yanmu/files/snapshot.mjs';
+import { Store } from '../yanmu/db/store.mjs';
 import { Client, dateAfter, fixtures, runCli, workspace } from './helpers.mjs';
 
 function blankPdf() {

@@ -4,9 +4,9 @@ import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { createApp } from '../app.mjs';
-import { Accounts } from '../yanmu/auth.mjs';
-import { reportData } from '../yanmu/report_data.mjs';
-import { Store } from '../yanmu/store.mjs';
+import { Accounts } from '../yanmu/features/accounts/service.mjs';
+import { reportData } from '../yanmu/reports/record-model.mjs';
+import { Store } from '../yanmu/db/store.mjs';
 import { adminPassword, appFile, Client, dateAfter, fixtures, runCli, workspace } from './helpers.mjs';
 
 function person(type, digit) {

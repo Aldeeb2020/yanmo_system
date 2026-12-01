@@ -3,11 +3,11 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { fileRootFor } from '../yanmu/file_snapshot.mjs';
-import { FileStorage } from '../yanmu/file_storage.mjs';
-import { reportData } from '../yanmu/report_data.mjs';
-import { buildReport } from '../yanmu/reports.mjs';
-import { Store } from '../yanmu/store.mjs';
+import { fileRootFor } from '../yanmu/files/snapshot.mjs';
+import { FileStorage } from '../yanmu/files/storage.mjs';
+import { reportData } from '../yanmu/reports/record-model.mjs';
+import { buildReport } from '../yanmu/reports/pdf.mjs';
+import { Store } from '../yanmu/db/store.mjs';
 import { Client, fixtures, runCli, workspace } from './helpers.mjs';
 
 const content = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');

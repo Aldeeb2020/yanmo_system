@@ -34,6 +34,7 @@ test('the homepage and all interface assets load before login', async (t) => {
   assert.match(html, /ينمو العقارية/);
   const startup = await startupScripts(origin, html);
   assert(startup.has('/app.js'));
+  assert(startup.has('/ui.js'));
   assert(startup.has('/records.js'));
   assert(!startup.has('/search.js'), 'A missing search module must not prevent the login screen from opening.');
   assert(!startup.has('/cases.js'), 'The transaction tracker loads when its section opens.');
@@ -55,6 +56,9 @@ test('the homepage and all interface assets load before login', async (t) => {
     'search.js': 'text/javascript', 'search.css': 'text/css',
     'cases.js': 'text/javascript', 'cases.css': 'text/css',
     'utilities.js': 'text/javascript', 'utilities.css': 'text/css',
+    'document-print.js': 'text/javascript', 'pdf-preview.js': 'text/javascript',
+    'pdfjs/pdf.min.mjs': 'text/javascript', 'pdfjs/wasm/openjpeg.wasm': 'application/wasm',
+    'pdfjs/cmaps/78-EUC-H.bcmap': 'application/octet-stream', 'favicon.ico': 'image/png',
   };
   await Promise.all(Object.entries(assets).map(async ([name, contentType]) => {
     if (startup.has('/' + name)) return;
@@ -65,4 +69,13 @@ test('the homepage and all interface assets load before login', async (t) => {
   }));
   const missing = await fetch(origin + '/missing.pdf');
   assert.equal(missing.status, 404);
+  const sourcePath = await fetch(origin + '/core/app.js');
+  assert.equal(sourcePath.status, 404);
+
+  const worker = await fetch(origin + '/pdfjs/pdf.worker.min.mjs', { method: 'HEAD' });
+  assert.equal(worker.status, 200);
+  assert.match(worker.headers.get('content-type'), /^text\/javascript/);
+  assert.match(worker.headers.get('content-security-policy'), /wasm-unsafe-eval/);
+  assert(Number(worker.headers.get('content-length')) > 0);
+  assert.equal((await worker.arrayBuffer()).byteLength, 0);
 });

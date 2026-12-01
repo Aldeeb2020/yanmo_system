@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { fileRootFor } from '../yanmu/file_snapshot.mjs';
+import { fileRootFor } from '../yanmu/files/snapshot.mjs';
 import { Client, fixtures } from './helpers.mjs';
 
 function file(value) {

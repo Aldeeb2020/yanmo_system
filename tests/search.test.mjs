@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Assets } from '../yanmu/assets.mjs';
-import { PERMISSIONS, VIEWER_PERMISSIONS } from '../yanmu/auth.mjs';
-import { CompanyDocuments } from '../yanmu/company_documents.mjs';
-import { Search } from '../yanmu/search.mjs';
-import { Store } from '../yanmu/store.mjs';
+import { Assets } from '../yanmu/features/assets/service.mjs';
+import { PERMISSIONS, VIEWER_PERMISSIONS } from '../yanmu/features/accounts/service.mjs';
+import { CompanyDocuments } from '../yanmu/features/documents/company.mjs';
+import { Search } from '../yanmu/features/search/service.mjs';
+import { Store } from '../yanmu/db/store.mjs';
 import { Client, fixtures } from './helpers.mjs';
 
 function searchFixture(t) {

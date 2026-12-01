@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Attendance } from '../yanmu/attendance.mjs';
-import { readAttendanceWorkbook, writeAttendanceWorkbook } from '../yanmu/attendance_workbook.mjs';
-import { buildReport } from '../yanmu/reports.mjs';
-import { Store } from '../yanmu/store.mjs';
+import { Attendance } from '../yanmu/features/attendance/service.mjs';
+import { readAttendanceWorkbook, writeAttendanceWorkbook } from '../yanmu/formats/workbook.mjs';
+import { buildReport } from '../yanmu/reports/pdf.mjs';
+import { Store } from '../yanmu/db/store.mjs';
 import { Client, fixtures } from './helpers.mjs';
 
 const permissions = new Set(['owners:view', 'attendance:view', 'attendance:edit', 'users:admin']);

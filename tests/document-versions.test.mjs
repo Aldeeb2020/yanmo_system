@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { FileStorage } from '../yanmu/file_storage.mjs';
-import { fileRootFor } from '../yanmu/file_snapshot.mjs';
-import { Store } from '../yanmu/store.mjs';
+import { FileStorage } from '../yanmu/files/storage.mjs';
+import { fileRootFor } from '../yanmu/files/snapshot.mjs';
+import { Store } from '../yanmu/db/store.mjs';
 import { Client, fixtures, runCli, workspace } from './helpers.mjs';
 
 const versions = [

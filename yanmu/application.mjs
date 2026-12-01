@@ -1,0 +1,95 @@
+import { configureDatabaseMode } from './db/mode.mjs';
+import { Store } from './db/store.mjs';
+import { Accounts, VIEWER_PERMISSIONS } from './features/accounts/service.mjs';
+import { Assets } from './features/assets/service.mjs';
+import { Attendance } from './features/attendance/service.mjs';
+import { Cases } from './features/cases/service.mjs';
+import { CaseFiles } from './features/cases/files.mjs';
+import { CompanyDocuments } from './features/documents/company.mjs';
+import { RecordDocuments } from './features/documents/records.mjs';
+import { DocumentVersions } from './features/documents/versions.mjs';
+import { Search } from './features/search/service.mjs';
+import { Trash } from './features/trash/service.mjs';
+import { Utilities } from './features/utilities/service.mjs';
+import { fileRootFor } from './files/snapshot.mjs';
+import { FileStorage } from './files/storage.mjs';
+import { createHttpServer } from './http/server.mjs';
+
+export async function createApp({ dbPath, demo = false, host = '127.0.0.1', secureCookie = false, origin, lanSubnet } = {}) {
+  const store = new Store(dbPath);
+  const accounts = new Accounts(store.db);
+  const files = new FileStorage(store, fileRootFor(dbPath));
+  store.files = files;
+  const cases = new Cases(store, new CaseFiles(store, files));
+  const utilities = new Utilities(store);
+  const trash = new Trash(store, files);
+  store.trash = trash;
+  accounts.trash = trash;
+  const assets = new Assets(store, files);
+  const attendance = new Attendance(store);
+  const companyDocuments = new CompanyDocuments(store, files);
+  const recordDocuments = new RecordDocuments(store, files);
+  const versions = new DocumentVersions(store, files, (kind, recordId, documentId, actor, changed) => {
+    if (kind === 'assets') assets.audit('update', 'asset_documents', documentId, recordId, actor, changed);
+    else if (kind === 'owners') companyDocuments.audit(documentId, recordId, actor, 'update', changed);
+    else recordDocuments.audit(kind, recordId, documentId, actor, 'update', changed);
+  });
+  try {
+    store.migrate();
+    configureDatabaseMode(store.db, demo);
+    if (lanSubnet && (demo || !accounts.list().some(({ active, permissions }) => active && permissions.includes('users:admin')))) {
+      throw new Error('تشغيل الشبكة يتطلب قاعدة فعلية وحساب مدير مفعّل.');
+    }
+    files.prepare();
+    if (demo) {
+      store.seed();
+      assets.seed();
+      companyDocuments.seed();
+      if (!store.db.prepare("SELECT 1 FROM app_metadata WHERE key = 'seed_demo_accounts'").get()) {
+        await accounts.createInitial('admin', 'مدير النظام', 'demo-admin', undefined, true);
+        await accounts.createInitial('viewer', 'مستخدم العرض', 'demo-viewer', VIEWER_PERMISSIONS, true);
+        store.db.prepare("INSERT OR IGNORE INTO app_metadata VALUES ('seed_demo_accounts', '1')").run();
+      }
+    }
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+  const dashboardFor = (permissions) => {
+    const dashboard = store.dashboard(permissions);
+    function addItems(key, items) {
+      dashboard.counts.alerts += items.length;
+      dashboard.groups.push({ key, items });
+    }
+    if (permissions.has('assets:view')) {
+      const { count, items } = assets.alerts(permissions);
+      dashboard.counts.assets = count;
+      addItems('assets', items);
+    }
+    if (permissions.has('owners:view') && permissions.has('company_docs:view')) {
+      addItems('company_documents', companyDocuments.alerts(permissions));
+    }
+    if (permissions.has('cars:view') && permissions.has('record_docs:view')) {
+      addItems('car_documents', recordDocuments.alerts('cars', permissions));
+    }
+    if (permissions.has('people:view') && permissions.has('record_docs:view') && permissions.has('sensitive:view')) {
+      addItems('people_documents', recordDocuments.alerts('people', permissions));
+    }
+    return dashboard;
+  };
+  const auditFor = (permissions) => {
+    const entries = [
+      ...store.list_audit(permissions), ...assets.listAudit(permissions), ...companyDocuments.listAudit(permissions),
+      ...recordDocuments.listAudit(permissions), ...accounts.listAudit(permissions), ...attendance.listAudit(permissions),
+    ];
+    return entries.sort((left, right) => right.occurred_at.localeCompare(left.occurred_at)).slice(0, 300);
+  };
+  const search = new Search(store.db, auditFor);
+  const services = {
+    store, accounts, trash, assets, attendance, companyDocuments, recordDocuments,
+    versions, cases, utilities, search, dashboardFor, auditFor,
+  };
+  const server = createHttpServer({ services, demo, host, secureCookie, origin, lanSubnet });
+  server.on('close', () => store.close());
+  return server;
+}
