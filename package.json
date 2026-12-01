@@ -1,0 +1,12 @@
+{
+  "name": "yanmu-operations",
+  "version": "1.4.1",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node app.mjs serve",
+    "demo": "node app.mjs serve --demo",
+    "test": "node --test"
+  }
+}

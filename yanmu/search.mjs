@@ -1,0 +1,317 @@
+import { deadlineStatus, normalizeDigits } from './documents.mjs';
+import { documentCategoryLabels } from './report_data.mjs';
+import { DomainError, expiryStatus, mobileNumber, riyadhDay } from './store.mjs';
+
+const documentPermissions = {
+  assets: ['assets:view'],
+  owners: ['owners:view', 'company_docs:view'],
+  cars: ['cars:view', 'record_docs:view'],
+  people: ['people:view', 'record_docs:view', 'sensitive:view'],
+};
+const labels = {
+  category: documentCategoryLabels,
+  type: { saudi: 'سعودي', expat: 'غير سعودي', land: 'أرض', building: 'مبنى', unit: 'وحدة' },
+  state: { active: 'نشط', sold: 'مباع', archived: 'مؤرشف' },
+  case_state: {
+    pending: 'بانتظار البدء', in_progress: 'جارية', blocked: 'متوقفة', completed: 'مكتملة', archived: 'مؤرشفة',
+  },
+  utility_service: { water: 'المياه', electricity: 'الكهرباء', internet: 'الإنترنت' },
+  event: { create: 'إضافة سجل', update: 'تعديل سجل', delete: 'حذف سجل', import: 'استيراد حضور' },
+  kind: {
+    cars: 'السيارات', owners: 'الشركات', people: 'الأفراد', assets: 'الأصول العقارية',
+    users: 'الحسابات', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات',
+    record_documents: 'مستندات السيارات والأفراد', attachments: 'المرفقات', attendance: 'الحضور والرواتب',
+    attendance_employees: 'ملف حضور موظف', attendance_terms: 'شروط الراتب والدوام',
+    attendance_days: 'سجل حضور يومي', attendance_company_settings: 'إعدادات حضور الشركة',
+  },
+};
+const auditDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh',
+});
+const sensitiveFields = { doc_number: 'sensitive:view' };
+const carOwner = 'coalesce(p.name, o.name)';
+const driver = 'coalesce(driver.name, c.driver_label)';
+const auditKind = "json_extract(e.value, '$.kind')";
+const auditActor = "json_extract(e.value, '$.actor')";
+const auditEvent = "json_extract(e.value, '$.event_type')";
+const auditKey = `${auditKind} || '-' || json_extract(e.value, '$.id')`;
+
+function label(group, value) {
+  return Object.hasOwn(labels[group], value) ? labels[group][value] : value;
+}
+
+function normalize(value) {
+  return normalizeDigits(String(value ?? '').normalize('NFKC'))
+    .toLowerCase()
+    .replace(/[\u0610-\u061a\u0640\u064b-\u065f\u0670]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function documentSource(kind, table, parent, foreignKey, date) {
+  const scope = table === 'record_documents' ? `d.kind = '${kind}'` : '';
+  const fileNames = `(SELECT group_concat(concat_ws(' ', f.filename, f.original_filename), ' ')
+    FROM record_files f WHERE f.kind = '${kind}' AND f.document_id = d.id AND f.record_id = p.id)`;
+  return {
+    section: 'documents', kind, permissions: documentPermissions[kind],
+    from: `${table} d JOIN ${parent} p ON p.id = d.${foreignKey}`,
+    scope, id: 'd.id', title: 'd.name', subtitle: 'p.name', parent: 'p.id',
+    details: ["yanmu_search_label('category', d.category)", 'd.reference_number', 'd.authority', `d.${date}`, 'd.archived'],
+    fields: {
+      name: ['d.name'], reference_number: ['d.reference_number'], authority: ['d.authority'],
+      record: ['p.name'], filename: [fileNames],
+    },
+    additionalFields: ['d.category', "yanmu_search_label('category', d.category)"],
+    filters: { status: `yanmu_search_due(d.archived, d.${date}, request.today)` },
+  };
+}
+
+const sources = [
+  {
+    section: 'cars', permissions: ['cars:view'],
+    from: `cars c JOIN owners o ON o.id = c.owner_id LEFT JOIN people p ON p.id = o.person_id
+      LEFT JOIN people driver ON driver.id = c.driver_id`,
+    id: 'c.id', title: 'c.name', subtitle: 'c.model',
+    details: ['c.plate', carOwner, driver],
+    fields: {
+      name: ['c.name'], plate: ['c.plate'], model: ['c.model'], serial: ['c.serial'],
+      vin: ['c.vin'], owner: [carOwner], driver: [driver],
+    },
+    filters: {
+      owner_type: 'o.type',
+      insurance_status: 'yanmu_search_due(0, c.insurance_expiry, request.today)',
+      inspection_status: 'yanmu_search_due(0, c.inspection_expiry, request.today)',
+      registration_status: 'yanmu_search_due(0, c.registration_expiry, request.today)',
+    },
+  },
+  {
+    section: 'owners', permissions: ['owners:view'], from: 'owners o',
+    scope: "o.type = 'company'", id: 'o.id', title: 'o.name', subtitle: 'o.activity',
+    details: ['o.city', 'o.cr_number', 'o.unified_number'],
+    fields: {
+      name: ['o.name'], cr_number: ['o.cr_number'], unified_number: ['o.unified_number'],
+      city: ['o.city'], activity: ['o.activity'],
+    },
+    additionalFields: ['o.address', 'o.phone', 'o.email'],
+  },
+  {
+    section: 'people', permissions: ['people:view'], from: 'people p',
+    id: 'p.id', title: 'p.name', subtitle: "yanmu_search_label('type', p.type)",
+    details: ['p.mobile', 'p.email'],
+    fields: { name: ['p.name'], mobile: ['p.mobile'], email: ['p.email'], doc_number: ['p.doc_number'] },
+    filters: {
+      type: 'p.type',
+      residency_status: "CASE WHEN p.type = 'expat' THEN yanmu_search_due(0, p.residency_expiry, request.today) END",
+    },
+  },
+  {
+    section: 'assets', permissions: ['assets:view'], from: 'assets a JOIN owners o ON o.id = a.company_id',
+    id: 'a.id', title: 'a.name', subtitle: 'o.name',
+    details: ["nullif(concat_ws('، ', a.city, a.district), '')", "yanmu_search_label('type', a.property_type)",
+      "yanmu_search_label('state', a.state)", 'a.deed_number'],
+    fields: {
+      name: ['a.name'], company: ['o.name'], owner: ['coalesce(a.owner_name, o.name)'],
+      location: ['a.city', 'a.district', 'a.address'], deed_number: ['a.deed_number'],
+      registry_number: ['a.registry_number'], parcel_number: ['a.parcel_number'], plan_number: ['a.plan_number'],
+    },
+    filters: { company_id: 'a.company_id', property_type: 'a.property_type', state: 'a.state' },
+  },
+  {
+    section: 'cases', permissions: ['cases:view'], from: 'case_overview c',
+    id: 'c.id', title: 'c.title', subtitle: 'c.company_name',
+    details: ['c.reference', "yanmu_search_label('case_state', c.status)", 'c.current_stage_title', 'c.due_date'],
+    fields: {
+      name: ['c.title'], reference_number: ['c.reference'], company: ['c.company_name'],
+      owner: ['c.owner'], department: ['c.department'],
+    },
+    additionalFields: ['c.category', 'c.description'],
+    filters: { company_id: 'c.company_id', status: 'c.status', priority: 'c.priority' },
+  },
+  {
+    section: 'cases', kind: 'stage', permissions: ['cases:view'],
+    from: 'case_stages s JOIN case_overview c ON c.id = s.case_id',
+    id: 's.id', title: 's.title', subtitle: 'c.title', parent: 'c.id',
+    details: ['s.assignee', "yanmu_search_label('case_state', s.status)", 's.due_date'],
+    fields: {
+      stage: ['s.title'], assignee: ['s.assignee'],
+      filename: ["(SELECT group_concat(concat_ws(' ', f.title, f.original_filename), ' ') FROM case_files f WHERE f.stage_id = s.id)"],
+    },
+    additionalFields: ['s.description', 's.notes'],
+    filters: { company_id: 'c.company_id', status: 'c.status', priority: 'c.priority' },
+  },
+  {
+    section: 'utilities', permissions: ['utilities:view'], from: 'utility_overview u',
+    id: 'u.id', title: 'u.meter_number', subtitle: 'u.asset_name',
+    details: ["yanmu_search_label('utility_service', u.service)", 'u.current_account_number', 'u.company_name', 'u.provider'],
+    fields: {
+      meter_number: ['u.meter_number'], facility: ['u.asset_name'], company: ['u.company_name'], provider: ['u.provider'],
+      account_number: ["(SELECT group_concat(h.account_number, ' ') FROM utility_accounts h WHERE h.service_id = u.id)"],
+    },
+    additionalFields: ["yanmu_search_label('utility_service', u.service)", 'u.notes'],
+    filters: { service: 'u.service', asset_id: 'u.asset_id' },
+  },
+  documentSource('assets', 'asset_documents', 'assets', 'asset_id', 'expiry_date'),
+  documentSource('owners', 'company_documents', 'owners', 'company_id', 'due_date'),
+  documentSource('cars', 'record_documents', 'cars', 'record_id', 'due_date'),
+  documentSource('people', 'record_documents', 'people', 'record_id', 'due_date'),
+  {
+    section: 'attendance', permissions: ['owners:view', 'attendance:view'],
+    from: "attendance_employees e JOIN people p ON p.id = e.person_id JOIN owners o ON o.id = e.company_id AND o.type = 'company'",
+    id: 'p.id', title: 'p.name', subtitle: 'o.name', parent: 'o.id',
+    details: ["'رقم الموظف ' || e.employee_code"],
+    fields: { name: ['p.name'], employee_code: ['e.employee_code'], company: ['o.name'] },
+    filters: { company_id: 'o.id' },
+  },
+  {
+    section: 'users', permissions: ['users:admin'], from: 'users u',
+    id: 'u.id', title: 'u.name', subtitle: 'u.login',
+    details: ["CASE u.active WHEN 1 THEN 'نشط' ELSE 'معطّل' END"],
+    fields: { name: ['u.name'], login: ['u.login'] },
+    filters: { active: 'CAST(u.active AS TEXT)' },
+  },
+  {
+    section: 'audit', permissions: ['users:admin'], from: 'json_each(?) e',
+    id: auditKey, title: `yanmu_search_label('event', ${auditEvent})`,
+    subtitle: `yanmu_search_label('kind', ${auditKind})`,
+    details: [auditActor], sortDate: "json_extract(e.value, '$.occurred_at')",
+    fields: { actor: [auditActor], kind: [auditKind, `yanmu_search_label('kind', ${auditKind})`] },
+    additionalFields: [auditEvent, `yanmu_search_label('event', ${auditEvent})`],
+    filters: { event_type: auditEvent },
+  },
+  {
+    section: 'trash', permissions: ['users:admin'], from: 'trash_entries t',
+    id: 't.id', title: 't.title', subtitle: "yanmu_search_label('kind', t.kind)",
+    details: ['t.actor'], sortDate: 't.deleted_at',
+    fields: { title: ['t.title'], actor: ['t.actor'], kind: ['t.kind', "yanmu_search_label('kind', t.kind)"] },
+    filters: { kind: 't.kind' },
+  },
+];
+const sections = new Set(sources.map(({ section }) => section));
+const canRead = (source, permissions) => source.permissions.every((permission) => permissions.has(permission));
+const canSearchField = (field, permissions) =>
+  !Object.hasOwn(sensitiveFields, field) || permissions.has(sensitiveFields[field]);
+
+function select(source, query, permissions, term, field, params) {
+  const { section, kind, from, scope, id, title, subtitle, details, parent, sortDate, fields, additionalFields, filters } = source;
+  const conditions = scope ? [scope] : [];
+  let score = '0';
+  if (term) {
+    const columns = field ? fields[field] : [
+      ...Object.entries(fields).filter(([key]) => canSearchField(key, permissions)).flatMap(([, values]) => values),
+      ...(additionalFields ?? []),
+    ];
+    const text = `yanmu_search_normalized(concat_ws(' ', ${columns.join(', ')}))`;
+    let matches = `NOT EXISTS (
+      SELECT 1 FROM json_each(request.words) WHERE instr(${text}, value) = 0
+    )`;
+    const mobile = section === 'people' && (!field || field === 'mobile') && mobileNumber(term);
+    if (mobile) {
+      matches = `(${matches} OR p.mobile = ?)`;
+      params.push(mobile);
+    }
+    conditions.push(matches);
+    const normalizedTitle = `yanmu_search_normalized(${title})`;
+    score = `CASE
+      WHEN ${normalizedTitle} = request.term THEN 0
+      WHEN instr(${normalizedTitle}, request.term) = 1 THEN 1
+      WHEN instr(${normalizedTitle}, request.term) > 0 THEN 2
+      ELSE 3
+    END`;
+  }
+  for (const [key, expression] of Object.entries(filters ?? {})) {
+    const value = query.get(key);
+    if (value) {
+      conditions.push(`${expression} = ?`);
+      params.push(value);
+    }
+  }
+  return `SELECT ${id} AS id, '${section}' AS section, ${kind ? `'${kind}'` : 'NULL'} AS kind,
+    ${title} AS title, ${subtitle} AS subtitle, json_array(${details.join(', ')}) AS details,
+    ${parent ?? 'NULL'} AS parent_id, ${sortDate ?? 'NULL'} AS sort_date, ${score} AS score,
+    ${[...sections].indexOf(section)} AS section_order
+    FROM ${from} CROSS JOIN request${conditions.length ? ` WHERE ${conditions.join(' AND ')}` : ''}`;
+}
+
+function present(row, today) {
+  const { id, section, kind, title, subtitle, parent_id: parent, sort_date: timestamp } = row;
+  const key = encodeURIComponent(id);
+  let href = `#${section}/${key}`;
+  let details = JSON.parse(row.details);
+  if (section === 'documents') {
+    href = `#${kind}/${encodeURIComponent(parent)}/documents/${key}`;
+    const [category, reference, authority, date, archived] = details;
+    const deadline = kind === 'assets' ? expiryStatus : deadlineStatus;
+    details = [category, reference, authority, date, archived ? 'مؤرشف' : deadline(date, today).label];
+  } else if (section === 'attendance') {
+    href = `#attendance/${encodeURIComponent(parent)}/${key}`;
+  } else if (section === 'cases' && kind === 'stage') {
+    href = `#cases/${encodeURIComponent(parent)}/${key}`;
+  } else if (timestamp) {
+    const date = new Date(timestamp);
+    if (Number.isFinite(+date)) details.push(auditDate.format(date));
+  }
+  return { id, section, title, subtitle, details: details.filter(Boolean), href };
+}
+
+function numberParam(query, key, defaults, min, max) {
+  const value = query.get(key);
+  return /^\d+$/.test(value ?? '') ? Math.min(max, Math.max(min, Number(value))) : defaults;
+}
+
+export class Search {
+  constructor(db, auditFor) {
+    this.db = db;
+    this.auditFor = auditFor;
+    db.function('yanmu_search_normalized', { deterministic: true }, normalize);
+    db.function('yanmu_search_label', { deterministic: true }, label);
+    db.function('yanmu_search_due', { deterministic: true },
+      (archived, date, today) => archived ? 'archived' : expiryStatus(date, today).state);
+  }
+
+  list(query, permissions) {
+    const section = query.get('section') || 'all';
+    const field = query.get('field') || '';
+    const raw = query.get('q')?.trim() ?? '';
+    if (section !== 'all' && !sections.has(section)) throw new DomainError('قسم البحث غير موجود.', 400);
+    if (raw.length > 160) throw new DomainError('الحد الأقصى لعبارة البحث 160 حرفًا.', 400);
+    if (!canSearchField(field, permissions)) throw new DomainError('ليست لديك صلاحية البحث بهذا الحقل.', 403);
+    const term = normalize(raw);
+    let available = sources.filter((source) => (section === 'all' || section === source.section) && canRead(source, permissions));
+    if (section !== 'all' && !available.length) throw new DomainError('ليست لديك صلاحية البحث في هذا القسم.', 403);
+    if (field) {
+      available = available.filter(({ fields }) => Object.hasOwn(fields, field));
+      if (!available.length) throw new DomainError('حقل البحث غير متاح لهذا القسم.', 400);
+    }
+    const documentKind = query.get('document_kind');
+    if (documentKind && (section === 'documents' || section === 'all')) {
+      if (!Object.hasOwn(documentPermissions, documentKind)) throw new DomainError('قسم المستند غير موجود.', 400);
+      if (!documentPermissions[documentKind].every((permission) => permissions.has(permission))) {
+        throw new DomainError('ليست لديك صلاحية البحث في مستندات هذا القسم.', 403);
+      }
+      available = available.filter((source) => source.section !== 'documents' || source.kind === documentKind);
+    }
+    if (!available.length) return { results: [], total: 0, has_more: false };
+
+    const today = riyadhDay();
+    const limit = numberParam(query, 'limit', 20, 1, 50);
+    const offset = numberParam(query, 'offset', 0, 0, 1_000_000);
+    const params = [term, JSON.stringify(term ? term.split(' ') : []), today];
+    const branches = available.map((source) => {
+      if (source.section === 'audit') params.push(JSON.stringify(this.auditFor(permissions)));
+      return select(source, query, permissions, term, field, params);
+    });
+    const order = 'score, section_order, sort_date DESC, title COLLATE NOCASE, kind, parent_id, id';
+    const rows = this.db.prepare(`
+      WITH request(term, words, today) AS (VALUES (?, ?, ?)),
+      matches AS MATERIALIZED (${branches.join(' UNION ALL ')}),
+      page AS (SELECT * FROM matches ORDER BY ${order} LIMIT ? OFFSET ?)
+      SELECT totals.total, page.* FROM (SELECT count(*) AS total FROM matches) totals
+      LEFT JOIN page ON 1 = 1 ORDER BY ${order}
+    `).all(...params, limit, offset);
+    const total = rows[0].total;
+    const results = rows.filter(({ id }) => id != null).map((row) => present(row, today));
+    return { results, total, has_more: offset + results.length < total };
+  }
+}

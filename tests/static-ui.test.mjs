@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { workspace } from './helpers.mjs';
+
+async function startupScripts(origin, page) {
+  const scripts = new Set();
+  async function visit(specifier, parent) {
+    const url = new URL(specifier, parent);
+    assert.equal(url.origin, origin, specifier);
+    if (scripts.has(url.pathname)) return;
+    scripts.add(url.pathname);
+
+    const response = await fetch(url);
+    assert.equal(response.status, 200, url.pathname);
+    assert.match(response.headers.get('content-type'), /^text\/javascript/, url.pathname);
+    const source = await response.text();
+    assert(source.length, url.pathname);
+    const imports = source.matchAll(/^\s*(?:import\s+(?:[\w${}*,\s]+\sfrom\s+)?|export\s+[\w${}*,\s]+\sfrom\s+)['"]([^'"]+)['"]/gm);
+    await Promise.all(Array.from(imports, ([, dependency]) => visit(dependency, url)));
+  }
+  const entries = [...page.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g)];
+  assert(entries.length, 'The homepage loads a startup script.');
+  await Promise.all(entries.map(([, entry]) => visit(entry, origin)));
+  return scripts;
+}
+
+test('the homepage and all interface assets load before login', async (t) => {
+  const env = workspace(t);
+  const origin = await env.start(env.file('interface.db'));
+  const page = await fetch(origin + '/');
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-type'), /^text\/html/);
+  const html = await page.text();
+  assert.match(html, /ينمو العقارية/);
+  const startup = await startupScripts(origin, html);
+  assert(startup.has('/app.js'));
+  assert(startup.has('/records.js'));
+  assert(!startup.has('/search.js'), 'A missing search module must not prevent the login screen from opening.');
+  assert(!startup.has('/cases.js'), 'The transaction tracker loads when its section opens.');
+  assert(!startup.has('/utilities.js'), 'The utility tracker loads when its section opens.');
+
+  const config = await fetch(origin + '/api/config');
+  assert.equal(config.status, 200);
+  assert.equal((await config.json()).demo, true);
+  const session = await fetch(origin + '/api/me');
+  assert.equal(session.status, 401);
+
+  const assets = {
+    'app.js': 'text/javascript', 'records.js': 'text/javascript', 'assets.js': 'text/javascript',
+    'fonts/IBMPlexSansArabic-Regular.woff2': 'font/woff2', 'fonts/IBMPlexSansArabic-Medium.woff2': 'font/woff2',
+    'fonts/IBMPlexSansArabic-SemiBold.woff2': 'font/woff2', 'fonts/IBMPlexSansArabic-Bold.woff2': 'font/woff2',
+    'company-documents.js': 'text/javascript', 'styles.css': 'text/css', 'records.css': 'text/css',
+    'assets.css': 'text/css', 'company-documents.css': 'text/css', 'logo.png': 'image/png',
+    'attendance.js': 'text/javascript', 'attendance.css': 'text/css',
+    'search.js': 'text/javascript', 'search.css': 'text/css',
+    'cases.js': 'text/javascript', 'cases.css': 'text/css',
+    'utilities.js': 'text/javascript', 'utilities.css': 'text/css',
+  };
+  await Promise.all(Object.entries(assets).map(async ([name, contentType]) => {
+    if (startup.has('/' + name)) return;
+    const response = await fetch(origin + '/' + name);
+    assert.equal(response.status, 200, name);
+    assert(response.headers.get('content-type').startsWith(contentType), name);
+    assert((await response.arrayBuffer()).byteLength > 0, name);
+  }));
+  const missing = await fetch(origin + '/missing.pdf');
+  assert.equal(missing.status, 404);
+});
