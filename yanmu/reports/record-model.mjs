@@ -1,6 +1,7 @@
 import { documentCategoryLabels } from '../features/documents/categories.mjs';
 import { DomainError } from '../shared/domain.mjs';
 import { documentFilename } from '../files/storage.mjs';
+import { reportDay, reportTimestamp } from './dates.mjs';
 
 const labels = {
   cars: 'السيارات', owners: 'الشركات', people: 'الأفراد', assets: 'الأصول العقارية',
@@ -21,7 +22,7 @@ const values = {
 };
 const dates = {
   insurance: 'التأمين', inspection: 'الفحص الدوري', registration: 'الاستمارة',
-  residency: 'الإقامة', assets: 'مستندات العقارات', company_documents: 'وثائق الشركات',
+  national_id: 'الهوية الوطنية', residency: 'الإقامة', assets: 'مستندات العقارات', company_documents: 'وثائق الشركات',
   car_documents: 'مستندات السيارات', people_documents: 'مستندات الأفراد',
 };
 const commonFields = {
@@ -30,12 +31,14 @@ const commonFields = {
   model: 'الطراز', plate: 'رقم اللوحة', serial: 'الرقم التسلسلي', vin: 'رقم الهيكل',
   owner_id: 'المالك المسجل', driver_id: 'المستخدم الفعلي', insurance_expiry: 'انتهاء التأمين',
   inspection_expiry: 'انتهاء الفحص الدوري', registration_expiry: 'انتهاء الاستمارة',
-  birth_date: 'تاريخ الميلاد', residency_expiry: 'انتهاء الإقامة', bank_account: 'رقم الحساب البنكي',
+  birth_date: 'تاريخ الميلاد', national_id_expiry: 'انتهاء الهوية الوطنية', residency_expiry: 'انتهاء الإقامة',
+  bank_account: 'رقم الحساب البنكي',
   iban: 'الآيبان', doc_number: 'رقم الوثيقة', doc_type: 'نوع الوثيقة', person_id: 'سجل الفرد المرتبط',
   cr_number: 'رقم السجل التجاري', unified_number: 'الرقم الموحد', legal_form: 'الشكل القانوني',
   activity: 'النشاط', phone: 'الهاتف', district: 'الحي', parcel_number: 'رقم القطعة',
   plan_number: 'رقم المخطط', deed_number: 'رقم الصك', registry_number: 'رقم العقار في السجل العقاري',
-  company_id: 'شركة الإدارة', asset_id: 'الأصل العقاري', owner_type: 'نوع المالك المسجل', owner_name: 'المالك المسجل',
+  company_id: 'الشركة المرتبطة', asset_id: 'الأصل العقاري', owner_type: 'نوع المالك المسجل', owner_name: 'المالك المسجل',
+  owner_company_id: 'الشركة المالكة', owner_person_id: 'الفرد المالك',
   property_type: 'نوع العقار', use: 'الاستخدام', category: 'نوع المستند', authority: 'الجهة المصدرة',
   reference_number: 'الرقم المرجعي', issue_date: 'تاريخ الإصدار', expiry_date: 'تاريخ الانتهاء',
   due_date: 'تاريخ الاستحقاق', archived: 'الأرشفة', file: 'المرفق', version_order: 'ترتيب الإصدارات', version_number: 'رقم النسخة',
@@ -49,9 +52,6 @@ const commonFields = {
   deduction_override_cents: 'الخصم المحدد',
 };
 const auditActions = { create: 'إضافة', update: 'تعديل', delete: 'حذف', import: 'استيراد' };
-const reportClock = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
-  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh',
-});
 const numberFormat = new Intl.NumberFormat('ar-SA-u-nu-latn');
 
 function localized(map, key) {
@@ -60,6 +60,10 @@ function localized(map, key) {
 
 function column(key, weight = 1, label = commonFields[key], read = (record) => record[key]) {
   return { label, weight, read };
+}
+
+function dateColumn(key, weight, label = commonFields[key]) {
+  return column(key, weight, label, (record) => reportDay(record[key]));
 }
 
 function table(title, columns, rows, empty) {
@@ -74,19 +78,28 @@ const name = column('name', 1.65);
 const rowNumber = column(null, 0.39, 'م', (_record, index) => index + 1);
 const carDates = ['insurance', 'inspection', 'registration'].map((key) =>
   column(`${key}_expiry`, 1.2, commonFields[`${key}_expiry`], (car) =>
-    [car[`${key}_expiry`], car.statuses?.[key]?.label].filter(Boolean).join('\n')));
+    [reportDay(car[`${key}_expiry`]), car.statuses?.[key]?.label].filter(Boolean).join('\n')));
+const personDocument = { saudi: 'national_id', expat: 'residency' };
+
+function peopleTables(type) {
+  const document = personDocument[type];
+  const label = dates[document] ?? 'الهوية أو الإقامة';
+  return [
+    ['بيانات الفرد', [valuesColumn('type', 0.85, 'نوع الفرد'), dateColumn('birth_date', 1),
+      column(null, 1.25, `انتهاء ${label}`, (person) => reportDay(person[`${personDocument[person.type]}_expiry`])),
+      column(null, 1.2, `حالة ${label}`, (person) => person.statuses?.[personDocument[person.type]]?.label)]],
+    ['بيانات التواصل', [column('mobile', 1.25), column('email', 1.7), column('address', 2.7)]],
+    ['الهوية والبيانات البنكية', [column('doc_number'), column('bank_account', 1.45), column('iban', 1.75)], 'sensitive:view'],
+  ];
+}
+
 const businessTables = {
   cars: [
     ['بيانات السيارة', [column('plate'), column('model'), column('serial', 1.15), column('vin', 1.75)]],
     ['الملكية ومواعيد الانتهاء', [valuesColumn('owner_type', .9), column('owner_name', 1.4),
       column('driver_name', 1.35, 'المستخدم الفعلي'), ...carDates]],
   ],
-  people: [
-    ['بيانات الفرد', [valuesColumn('type', 0.85, 'نوع الفرد'), column('birth_date', 1),
-      column('residency_expiry', 1.15), column(null, 1.2, 'حالة الإقامة', (person) => person.statuses?.residency?.label)]],
-    ['بيانات التواصل', [column('mobile', 1.25), column('email', 1.7), column('address', 2.7)]],
-    ['الهوية والبيانات البنكية', [column('doc_number'), column('bank_account', 1.45), column('iban', 1.75)], 'sensitive:view'],
-  ],
+  people: peopleTables(),
   owners: [
     ['بيانات الشركة', [column('cr_number'), column('unified_number'), valuesColumn('legal_form', 1.45), column('activity', 1.5)]],
     ['بيانات التواصل', [column('city', 0.73), column('phone', 1.18), column('email', 1.95), column('address', 1.54)]],
@@ -94,7 +107,7 @@ const businessTables = {
   assets: [
     ['بيانات العقار', [valuesColumn('property_type'), valuesColumn('use'), valuesColumn('state'), column('area')]],
     ['الموقع', [column('city'), column('district'), column('address', 2.5)]],
-    ['الملكية', [valuesColumn('owner_type'), column('owner_name', 1.65), column('company_name', 1.65, 'شركة الإدارة')]],
+    ['الملكية', [valuesColumn('owner_type'), column('owner_name', 1.65)]],
     ['البيانات المرجعية', ['parcel_number', 'plan_number', 'deed_number', 'registry_number'].map((key) => column(key))],
     ['الملاحظات', [column('notes', 4)]],
   ],
@@ -135,8 +148,8 @@ function documentTables(documents, specific, kind) {
   const dateLabel = kind === 'owners' ? 'الاستحقاق أو التأكيد السنوي' : commonFields[dateKey];
   return subjectTables([
     ['بيانات المستند', [column('category', 1.35, 'التصنيف', (doc) => localized(documentCategoryLabels, doc.category)),
-      column('authority', 1.2), column('reference_number', 1.2), column('issue_date', 1.05)]],
-    ['مواعيد المستند', [column(dateKey, 1.3, dateLabel), column(null, 1.2, 'حالة الموعد', (doc) => doc.status?.label),
+      column('authority', 1.2), column('reference_number', 1.2), dateColumn('issue_date', 1.05)]],
+    ['مواعيد المستند', [dateColumn(dateKey, 1.3, dateLabel), column(null, 1.2, 'حالة الموعد', (doc) => doc.status?.label),
       column('archived', 1, 'حالة المستند', (doc) => doc.archived ? 'مؤرشف' : 'نشط')]],
     ['المرفقات', [column('filename', 1.65, 'اسم الملف'),
       column('size', 0.8, 'الحجم (بايت)', (doc) => doc.size ? numberFormat.format(doc.size) : null)]],
@@ -162,12 +175,12 @@ const auditColumns = [
   column('event_type', 1.35, 'العملية', (entry) => localized(auditActions, entry.event_type)),
   column('kind', 1.45, 'القسم', (entry) => localized(labels, entry.kind)),
   column('actor', 1.05, 'المستخدم'),
-  column('occurred_at', 1.55, 'وقت العملية', (entry) => reportClock.format(new Date(entry.occurred_at))),
+  column('occurred_at', 1.55, 'وقت العملية', (entry) => reportTimestamp(new Date(entry.occurred_at))),
   column('changed_fields', 2.65, 'الحقول', (entry) => {
     const changed = Array.isArray(entry.changed_fields) ? entry.changed_fields : JSON.parse(entry.changed_fields);
     return changed.map((key) => localized(commonFields, key)).join('، ');
   }),
-  column('record_id', 1.6, 'معرّف السجل', (entry) => [entry.record_id, entry.date].filter(Boolean).join('\n')),
+  column('record_id', 1.6, 'معرّف السجل', (entry) => [entry.record_id, reportDay(entry.date)].filter(Boolean).join('\n')),
 ];
 
 const accountColumns = [
@@ -186,7 +199,7 @@ function dashboardTables(dashboard, permissions) {
     .filter(([key]) => key === 'alerts' || permissions.has(`${key}:view`))
     .map(([key, count]) => [key === 'alerts' ? 'المواعيد التي تحتاج متابعة' : localized(labels, key), numberFormat.format(count)]);
   const summary = table('ملخص السجلات', [{ label: 'القسم', weight: 2.5 }, { label: 'العدد' }], totals);
-  const columns = [name, column('subtitle', 1.6, 'المستند أو السجل'), column('date', 1, 'الموعد'),
+  const columns = [name, column('subtitle', 1.6, 'المستند أو السجل'), dateColumn('date', 1, 'الموعد'),
     column('status', 1.3, 'الحالة', (item) => item.status?.label)];
   const alerts = dashboard.groups.filter(({ items }) => items.length).map(({ key, items }) =>
     recordTable(localized(dates, key), columns, items));
@@ -206,7 +219,7 @@ function requireReportAccess(permissions, permission) {
 
 function model(title, subtitle, tables, specific = false) {
   return {
-    title, subtitle, generatedAt: reportClock.format(new Date()),
+    title, subtitle, generatedAt: reportTimestamp(),
     tables,
     filename: `ينمو - ${title}${specific ? ' - ' + subtitle : ''}.pdf`,
   };
@@ -221,9 +234,11 @@ export function reportData(kind, id, context) {
   let subject;
   if (Object.hasOwn(businessTables, kind)) {
     requireReportAccess(permissions, `${kind}:view`);
-    if (kind === 'assets') records = id ? [assets.get(id, permissions)] : assets.list({}, permissions);
+    if (kind === 'assets') records = id ? [assets.get(id, permissions)] :
+      assets.list({ owner_company_id: context.assetOwnerCompanyId }, permissions);
     else records = id ? [store.get(kind, id, permissions)] : store.list(kind, {}, permissions);
-    const specifications = businessTables[kind].filter(([, , permission]) => !permission || permissions.has(permission));
+    const layout = kind === 'people' && specific ? peopleTables(records[0]?.type) : businessTables[kind];
+    const specifications = layout.filter(([, , permission]) => !permission || permissions.has(permission));
     tables = subjectTables(specifications, records, specific);
     subject = records[0]?.name;
   } else if (kind === 'users') {

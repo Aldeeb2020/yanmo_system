@@ -1,15 +1,12 @@
-const caseStatuses = {
+import { maxAttachmentBytes, maxAttachmentMiB } from '/attachment-limits.js';
+
+const stageStatuses = {
   pending: ['بانتظار البدء', 'clock'],
   in_progress: ['قيد التنفيذ', 'clock'],
   blocked: ['متعثرة', 'alert'],
   completed: ['مكتملة', 'check'],
-  archived: ['مؤرشفة', 'archive'],
 };
 const priorities = { low: 'منخفضة', normal: 'عادية', high: 'عالية', urgent: 'عاجلة' };
-const statusFilters = [
-  ['', 'كل الحالات'], ['open', 'المفتوحة'], ['in_progress', 'قيد التنفيذ'], ['pending', 'بانتظار البدء'],
-  ['blocked', 'المتعثرة'], ['overdue', 'المتأخرة'], ['completed', 'المكتملة'], ['archived', 'المؤرشفة'],
-];
 const metrics = [
   ['open', 'المفتوحة', 'file'], ['in_progress', 'قيد التنفيذ', 'clock'],
   ['overdue', 'المتأخرة', 'calendar'], ['completed', 'المكتملة', 'check'],
@@ -21,7 +18,8 @@ const fileMimes = {
 };
 const historyLabels = {
   case_created: 'أضاف المعاملة', case_updated: 'عدّل بيانات المعاملة', case_archived: 'أرشف المعاملة',
-  case_reopened: 'أعاد فتح المعاملة', stage_created: 'أضاف مرحلة', stage_updated: 'عدّل المرحلة',
+  case_reopened: 'أعاد فتح المعاملة', case_status_changed: 'حدّث حالة المعاملة', case_transferred: 'نقل المعاملة',
+  stage_created: 'أضاف مرحلة', stage_updated: 'عدّل المرحلة',
   stage_moved: 'غيّر ترتيب المرحلة', stage_status_changed: 'حدّث حالة المرحلة', stage_deleted: 'حذف المرحلة',
   file_added: 'أرفق ملفًا', file_renamed: 'غيّر اسم الملف', file_deleted: 'حذف ملفًا',
 };
@@ -42,7 +40,7 @@ const countForms = {
 
 const asCount = (value) => digits.format(value || 0);
 const priorityOptions = Object.entries(priorities);
-const stageOptions = Object.entries(caseStatuses).filter(([key]) => key !== 'archived').map(([key, [name]]) => [key, name]);
+const stageOptions = Object.entries(stageStatuses).map(([key, [name]]) => [key, name]);
 
 function counted(value, key) {
   const [one, two, few, many] = countForms[key];
@@ -73,14 +71,39 @@ function companyOptions(companies) {
   return companies.map(({ id, name }) => [id, name]);
 }
 
+function userOptions(users) {
+  return users.map(({ id, name, login }) => [id, name && login && name !== login ? `${name} · ${login}` : name || login]);
+}
+
 function action(context, label, symbol, key, style = 'secondary') {
   return `<button type="button" class="button ${style}" data-case-action="${key}">${context.icon(symbol, 17)}${label}</button>`;
 }
 
-function caseStatus(context, status) {
-  const state = Object.hasOwn(caseStatuses, status) ? status : 'pending';
-  const [name, symbol] = caseStatuses[state];
-  return `<span class="cases-status cases-${state}">${context.icon(symbol, 14)}${name}</span>`;
+function statusBadge(context, state, name, symbol) {
+  return `<span class="cases-status cases-${state}">${context.icon(symbol, 14)}<span>${context.escape(name)}</span></span>`;
+}
+
+function stageStatus(context, status) {
+  const state = Object.hasOwn(stageStatuses, status) ? status : 'pending';
+  const [name, symbol] = stageStatuses[state];
+  return statusBadge(context, state, name, symbol);
+}
+
+function workflowLabel(statuses, status) {
+  return statuses.find(([key]) => key === status)?.[1];
+}
+
+function workflowStatus(context, statuses, status) {
+  if (status === 'archived') return statusBadge(context, 'archived', 'مؤرشفة', 'archive');
+  const state = Object.hasOwn(stageStatuses, status) ? status : 'pending';
+  const [fallback, symbol] = stageStatuses[state];
+  return statusBadge(context, state, workflowLabel(statuses, status) || fallback, symbol);
+}
+
+function recordStatus(context, statuses, record) {
+  const retained = record.workflow_status || record.derived_status;
+  return workflowStatus(context, statuses, record.status) +
+    (record.archived && retained ? workflowStatus(context, statuses, retained) : '');
 }
 
 function priorityBadge(priority) {
@@ -120,33 +143,31 @@ function caseDeadline(context, record) {
 }
 
 function overviewHeader(context) {
-  return `<header class="cases-hero">
-    <div class="cases-hero-copy">
-      <h1>متابعة المعاملات</h1>
-      <p>تابع مراحل كل معاملة ومواعيدها ومستنداتها من مكان واحد.</p>
-      ${context.can('cases:edit') ? action(context, 'معاملة جديدة', 'plus', 'new', 'primary') : ''}
-    </div>
-    <div class="cases-hero-art" aria-hidden="true">
-      <i></i><i></i><i></i>
-      <span>${context.icon('check', 23)}</span>
-      <span>${context.icon('file', 27)}</span>
-      <span>${context.icon('clock', 23)}</span>
-    </div>
-  </header>`;
+  return context.featureHeading(
+    'متابعة المعاملات',
+    'تابع مراحل كل معاملة ومواعيدها ومستنداتها من مكان واحد.',
+    context.can('cases:edit') ? action(context, 'معاملة جديدة', 'plus', 'new', 'primary') : '',
+    ['check', 'file', 'clock'],
+  );
 }
 
-function caseRow(context, record) {
+function caseRow(context, record, statuses) {
   const { escape, icon } = context;
   const meta = [record.reference, record.company_name, record.owner || record.department].filter(Boolean);
+  const ownership = [
+    record.creator_name && `أنشأها <bdi>${escape(record.creator_name)}</bdi>`,
+    record.assignee_name && record.assignee_user_id !== record.creator_user_id && `المكلّف <bdi>${escape(record.assignee_name)}</bdi>`,
+  ].filter(Boolean);
   return `<li>
     <a class="cases-row" href="#${caseRoute(record.id)}">
       <span class="cases-row-main">
         <span class="cases-row-icon">${icon('file', 20)}</span>
         <span><strong><bdi>${escape(record.title)}</bdi></strong>
           <small>${meta.length ? meta.map((item) => `<bdi>${escape(item)}</bdi>`).join('<span aria-hidden="true">·</span>') : 'معاملة داخلية'}</small>
+          ${ownership.length ? `<small class="cases-row-ownership">${ownership.map((item) => `<span>${item}</span>`).join('')}</small>` : ''}
         </span>
       </span>
-      <span class="cases-row-status">${caseStatus(context, record.status)}${record.priority !== 'normal' ? priorityBadge(record.priority) : ''}</span>
+      <span class="cases-row-status">${recordStatus(context, statuses, record)}${record.priority !== 'normal' ? priorityBadge(record.priority) : ''}</span>
       <span class="cases-row-progress">
         <strong>${escape(record.current_stage_title || (record.total_stages ? 'اكتملت كل المراحل' : 'لم تُضف مراحل'))}</strong>
         ${progress(record)}
@@ -157,31 +178,38 @@ function caseRow(context, record) {
   </li>`;
 }
 
-function renderOverview(context) {
+function renderOverview(context, options) {
   const { root, icon, escape } = context;
   const editable = context.can('cases:edit');
+  const admin = context.can('users:admin');
+  const { statuses, creators } = options;
+  const statusFilters = [
+    ['', 'كل الحالات'], ...statuses, ['open', 'المفتوحة'], ['overdue', 'المتأخرة'], ['archived', 'المؤرشفة'],
+  ];
   let state = navigationState.get(context.user);
   if (!state) {
-    state = { q: '', status: '', priority: '', company: '', offset: 0 };
+    state = { q: '', status: '', priority: '', company: '', creator_id: '', offset: 0 };
     navigationState.set(context.user, state);
   }
+  if (!admin || (state.creator_id && !creators.some(({ id }) => id === state.creator_id))) state.creator_id = '';
   root.innerHTML = `<div class="cases-view">
     ${overviewHeader(context)}
     <section class="cases-metrics" aria-label="ملخص المعاملات">
       ${metrics.map(([key, label, symbol]) => `<button type="button" class="cases-metric cases-metric-${key}" data-case-metric="${key}" aria-pressed="${state.status === key}">
-        <span class="cases-metric-label"><span>${icon(symbol, 19)}</span>${label}</span>
+        <span class="cases-metric-label"><span>${icon(symbol, 19)}</span>${escape(workflowLabel(statuses, key) || label)}</span>
         <strong data-amount>—</strong><span class="cases-metric-arrow">${icon('chevronLeft', 16)}</span>
       </button>`).join('')}
     </section>
     <section class="cases-list panel" aria-labelledby="cases-list-title">
       <div class="cases-list-head"><h2 id="cases-list-title" tabindex="-1">سجل المعاملات</h2><span class="cases-result-count" data-count aria-live="polite"></span></div>
-      <form class="cases-filters" role="search" aria-label="البحث في المعاملات">
+      <form class="cases-filters${admin ? ' cases-filters-admin' : ''}" role="search" aria-label="البحث في المعاملات">
         <label class="cases-search"><span class="record-visually-hidden">عبارة البحث</span>${icon('search', 20)}
           <input name="q" type="search" autocomplete="off" maxlength="160" placeholder="ابحث بالعنوان أو الرقم المرجعي أو المسؤول" value="${escape(state.q)}">
         </label>
-        <label><span>الحالة</span><select name="status">${nameOption(context, statusFilters, state.status)}</select></label>
+        <label><span>حالة المعاملة</span><select name="status">${nameOption(context, statusFilters, state.status)}</select></label>
         <label><span>الأولوية</span><select name="priority">${nameOption(context, [['', 'كل الأولويات'], ...priorityOptions], state.priority)}</select></label>
         <label><span>الشركة</span><select name="company" disabled><option value="">كل الشركات</option></select></label>
+        ${admin ? `<label><span>منشئ المعاملة</span><select name="creator_id">${nameOption(context, [['', 'كل المستخدمين'], ...userOptions(creators)], state.creator_id)}</select></label>` : ''}
         <button class="cases-reset" type="button" data-case-action="reset" hidden>${icon('close', 15)}مسح الفلاتر</button>
       </form>
       <div data-case-results aria-busy="true">${loading('جارٍ تحميل المعاملات…')}</div>
@@ -216,7 +244,7 @@ function renderOverview(context) {
     count.textContent = counted(total, 'case');
     for (const button of cards) button.querySelector('[data-amount]').textContent = asCount(summary[button.dataset.caseMetric]);
     if (!cases.length) {
-      const hasFilter = Boolean(state.q || state.status || state.priority || state.company);
+      const hasFilter = Object.keys(state).some((key) => key !== 'offset' && state[key]);
       results.innerHTML = hasFilter
         ? caseEmpty(context, 'search', 'لا توجد معاملات مطابقة', 'جرّب عبارة بحث مختلفة أو امسح الفلاتر.', action(context, 'مسح الفلاتر', 'filter', 'reset'))
         : caseEmpty(context, 'file', 'لا توجد معاملات مسجّلة', editable ? 'ابدأ بإضافة معاملة ثم حدّد مراحلها ومواعيدها.' : 'ستظهر المعاملات هنا عند إضافتها.', editable ? action(context, 'إضافة معاملة', 'plus', 'new') : '');
@@ -229,7 +257,7 @@ function renderOverview(context) {
       <button type="button" class="button secondary" data-case-action="next"${more ? '' : ' disabled'}>التالي${icon('chevronLeft', 16)}</button>
     </nav>` : '';
     results.innerHTML = `<div class="cases-list-labels" aria-hidden="true"><span>المعاملة</span><span>الحالة</span><span>المرحلة الحالية</span><span>الموعد</span><span></span></div>
-      <ul class="cases-rows">${cases.map((row) => caseRow(context, row)).join('')}</ul>${pager}`;
+      <ul class="cases-rows">${cases.map((row) => caseRow(context, row, statuses)).join('')}</ul>${pager}`;
     if (focusResults) root.querySelector('#cases-list-title').focus();
   }
 
@@ -240,7 +268,10 @@ function renderOverview(context) {
     const active = new AbortController();
     query = active;
     const params = new URLSearchParams({ limit: pageSize, offset: state.offset });
-    for (const [key, value] of Object.entries({ q: state.q.trim(), status: state.status, priority: state.priority, company_id: state.company })) {
+    for (const [key, value] of Object.entries({
+      q: state.q.trim(), status: state.status, priority: state.priority, company_id: state.company,
+      creator_id: admin ? state.creator_id : '',
+    })) {
       if (value) params.set(key, value);
     }
     filterState();
@@ -293,12 +324,12 @@ function renderOverview(context) {
     const control = event.target.closest('[data-case-action]');
     if (!control || control.disabled) return;
     switch (control.dataset.caseAction) {
-      case 'new': caseEditor(context, null, getCompanies, (saved) => context.go(caseRoute(saved.id))); break;
+      case 'new': caseEditor(context, null, statuses, getCompanies, (saved) => context.go(caseRoute(saved.id))); break;
       case 'retry': load(); break;
       case 'previous': state.offset = Math.max(0, state.offset - pageSize); load(true); break;
       case 'next': state.offset += pageSize; load(true); break;
       case 'reset':
-        Object.assign(state, { q: '', status: '', priority: '', company: '', offset: 0 });
+        Object.assign(state, { q: '', status: '', priority: '', company: '', creator_id: '', offset: 0 });
         for (const input of filters.querySelectorAll('input,select')) input.value = '';
         filters.elements.q.focus();
         load();
@@ -312,41 +343,41 @@ function description(context, label, value) {
   return value ? `<div><dt>${label}</dt><dd><bdi>${context.escape(value)}</bdi></dd></div>` : '';
 }
 
-function detailHeader(context, record, editable) {
+function detailHeader(context, record, statuses, editable, admin) {
   const { escape, icon } = context;
   const nextStage = record.current_stage_title;
+  const actions = editable || admin ? `<div class="cases-detail-actions">
+    ${editable ? (record.archived
+      ? action(context, 'إعادة فتح المعاملة', 'history', 'reopen', 'primary')
+      : action(context, 'تعديل المعاملة', 'pencil', 'edit') + action(context, 'أرشفة', 'archive', 'archive')) : ''}
+    ${admin ? action(context, 'نقل المعاملة', 'users', 'transfer') : ''}
+  </div>` : '';
   return `<header class="cases-detail-header">
     <nav class="cases-detail-breadcrumb" aria-label="مسار المعاملة">
       <a href="#cases">${icon('chevronRight', 16)}سجل المعاملات</a>
       ${record.reference ? `<bdi class="cases-reference">${escape(record.reference)}</bdi>` : ''}
     </nav>
-    <div class="cases-detail-title">
-      <div>
-        <div class="cases-detail-badges">${caseStatus(context, record.status)}${priorityBadge(record.priority)}</div>
-        <h1><bdi>${escape(record.title)}</bdi></h1>
-        ${record.description ? `<p class="cases-description" dir="auto">${escape(record.description)}</p>` : ''}
+    ${context.pageHeading(`<bdi>${escape(record.title)}</bdi>`, record.description ? `<span class="cases-description" dir="auto">${escape(record.description)}</span>` : '', actions)}
+    <section class="panel cases-detail-summary" aria-label="ملخص المعاملة">
+      <div class="cases-detail-badges">${recordStatus(context, statuses, record)}${priorityBadge(record.priority)}</div>
+      <dl class="cases-detail-meta">
+        ${description(context, 'الشركة', record.company_name)}
+        ${description(context, 'المسؤول عن المعاملة', record.owner)}
+        ${description(context, 'منشئ المعاملة', record.creator_name || record.creator_login || 'غير مسجّل')}
+        ${description(context, 'الحساب المكلّف', record.assignee_name || record.assignee_login || 'غير معيّن')}
+        ${description(context, 'الجهة', record.department)}
+        ${description(context, 'التصنيف', record.category)}
+        <div><dt>الموعد المستهدف</dt><dd>${caseDeadline(context, record)}</dd></div>
+        <div><dt>آخر تحديث</dt><dd>${context.formatDate(record.updated_at)}</dd></div>
+      </dl>
+      <div class="cases-detail-progress">
+        <div><span class="cases-detail-progress-label">تقدّم المعاملة</span><strong><bdi>${asCount(record.completed_stages)} / ${asCount(record.total_stages)}</bdi> مكتمل</strong></div>
+        <div>${progress(record, false)}
+          ${nextStage ? `<a href="#${caseRoute(record.id, record.current_stage_id)}" class="cases-current-link">${icon('clock', 16)}<span>المرحلة الحالية <bdi>${escape(nextStage)}</bdi></span>${icon('chevronLeft', 15)}</a>`
+            : `<p>${record.total_stages ? 'اكتملت جميع مراحل المعاملة' : 'أضف المراحل لبدء متابعة المعاملة'}</p>`}
+        </div>
       </div>
-      ${editable ? `<div class="cases-detail-actions">
-        ${record.archived
-          ? action(context, 'إعادة فتح المعاملة', 'history', 'reopen', 'primary')
-          : action(context, 'تعديل المعاملة', 'pencil', 'edit') + action(context, 'أرشفة', 'archive', 'archive')}
-      </div>` : ''}
-    </div>
-    <dl class="cases-detail-meta">
-      ${description(context, 'الشركة', record.company_name)}
-      ${description(context, 'المسؤول عن المعاملة', record.owner)}
-      ${description(context, 'الجهة', record.department)}
-      ${description(context, 'التصنيف', record.category)}
-      <div><dt>الموعد المستهدف</dt><dd>${caseDeadline(context, record)}</dd></div>
-      <div><dt>آخر تحديث</dt><dd>${context.formatDate(record.updated_at)}</dd></div>
-    </dl>
-    <div class="cases-detail-progress">
-      <div><span class="cases-detail-progress-label">تقدّم المعاملة</span><strong><bdi>${asCount(record.completed_stages)} / ${asCount(record.total_stages)}</bdi> مكتمل</strong></div>
-      <div>${progress(record, false)}
-        ${nextStage ? `<a href="#${caseRoute(record.id, record.current_stage_id)}" class="cases-current-link">${icon('clock', 16)}<span>المرحلة الحالية <bdi>${escape(nextStage)}</bdi></span>${icon('chevronLeft', 15)}</a>`
-          : `<p>${record.total_stages ? 'اكتملت جميع مراحل المعاملة' : 'أضف المراحل لبدء متابعة المعاملة'}</p>`}
-      </div>
-    </div>
+    </section>
   </header>`;
 }
 
@@ -359,8 +390,8 @@ function timeline(context, record, selected, editable) {
     </header>
     ${record.stages.length ? `<ol class="cases-stages">
       ${record.stages.map((stage) => {
-        const [label, symbol] = caseStatuses[stage.status] || caseStatuses.pending;
-        return `<li class="cases-stage-node cases-stage-${Object.hasOwn(caseStatuses, stage.status) ? stage.status : 'pending'}">
+        const [label, symbol] = stageStatuses[stage.status] || stageStatuses.pending;
+        return `<li class="cases-stage-node cases-stage-${Object.hasOwn(stageStatuses, stage.status) ? stage.status : 'pending'}">
           <a href="#${caseRoute(record.id, stage.id)}"${selected?.id === stage.id ? ' aria-current="step"' : ''}>
             <span class="cases-stage-number" aria-label="المرحلة ${asCount(stage.position)}">${stage.status === 'pending' ? asCount(stage.position) : icon(symbol, 17)}</span>
             <span class="cases-stage-item">
@@ -437,7 +468,7 @@ function stageWorkspace(context, record, stage, editable) {
           </div>
           <h2 id="cases-stage-title" tabindex="-1"><bdi>${escape(stage.title)}</bdi></h2>
         </div>
-        ${caseStatus(context, stage.status)}
+        ${stageStatus(context, stage.status)}
       </div>
       <dl class="cases-stage-meta">
         ${description(context, 'المسؤول', stage.assignee)}
@@ -465,7 +496,7 @@ function stageWorkspace(context, record, stage, editable) {
   </div>`;
 }
 
-function historyPanel(context, history, open) {
+function historyPanel(context, history, statuses, open) {
   const { escape, icon } = context;
   return `<details class="panel cases-history"${open ? ' open' : ''}>
     <summary><span class="cases-panel-title"><span>${icon('history', 20)}</span><strong>سجل النشاط</strong></span>
@@ -474,8 +505,20 @@ function historyPanel(context, history, open) {
       const date = new Date(entry.occurred_at);
       const timestamp = Number.isFinite(date.valueOf()) ? eventDate.format(date) : '';
       const target = [entry.stage_title, entry.file_title].filter(Boolean).map((text) => `<bdi>${escape(text)}</bdi>`);
-      if (entry.event === 'stage_status_changed' && Object.hasOwn(caseStatuses, entry.details?.to)) {
-        target.push(caseStatus(context, entry.details.to));
+      if (entry.event === 'stage_status_changed' && Object.hasOwn(stageStatuses, entry.details?.to)) {
+        target.push(stageStatus(context, entry.details.to));
+      }
+      if (entry.event === 'case_status_changed') {
+        const { from, to } = entry.details ?? {};
+        const prior = workflowLabel(statuses, from) || 'بحسب المراحل';
+        const next = workflowLabel(statuses, to) || 'بحسب المراحل';
+        target.push(`<span>من <bdi>${escape(prior)}</bdi> إلى <bdi>${escape(next)}</bdi></span>`);
+      }
+      if (entry.event === 'case_transferred') {
+        const { from_name: fromName, from_login: fromLogin, to_name: toName, to_login: toLogin } = entry.details ?? {};
+        const prior = fromName || fromLogin || 'دون حساب مكلّف';
+        const next = toName || toLogin;
+        if (next) target.push(`<span>من <bdi>${escape(prior)}</bdi> إلى <bdi>${escape(next)}</bdi></span>`);
       }
       return `<li><span class="cases-history-mark"></span><div>
         <strong><bdi>${escape(entry.actor)}</bdi> ${historyLabels[entry.event] || 'حدّث المعاملة'}</strong>
@@ -485,7 +528,7 @@ function historyPanel(context, history, open) {
   </details>`;
 }
 
-async function renderDetail(context, id, stageId) {
+async function renderDetail(context, id, stageId, { statuses, assignees }) {
   const { root } = context;
   let record = await context.api(casePath(id));
   if (!root.isConnected) return;
@@ -494,6 +537,7 @@ async function renderDetail(context, id, stageId) {
   let companyRequest;
   let updating = false;
   const canEdit = context.can('cases:edit');
+  const admin = context.can('users:admin');
 
   function getCompanies() {
     if (!companyRequest) companyRequest = context.api('/api/cases/companies').catch((error) => { companyRequest = null; throw error; });
@@ -507,11 +551,14 @@ async function renderDetail(context, id, stageId) {
       stage.id === record.current_stage_id) || record.stages.at(-1);
     const editable = canEdit && !record.archived;
     root.innerHTML = `<div class="cases-view cases-detail">
-      ${detailHeader(context, record, canEdit)}
+      ${detailHeader(context, record, statuses, canEdit, admin)}
       <div class="cases-workspace">${timeline(context, record, activeStage, editable)}${stageWorkspace(context, record, activeStage, editable)}</div>
-      ${historyPanel(context, record.history, historyOpen)}
+      ${historyPanel(context, record.history, statuses, historyOpen)}
     </div>`;
-    if (focus) root.querySelector('#cases-stage-title')?.focus({ preventScroll: true });
+    const heading = root.querySelector('.cases-detail-header .page-heading h1');
+    heading.id = 'cases-record-title';
+    heading.tabIndex = -1;
+    if (focus) (root.querySelector('#cases-stage-title') || heading).focus({ preventScroll: true });
   }
 
   function update(next, stage = activeStage?.id) {
@@ -542,9 +589,18 @@ async function renderDetail(context, id, stageId) {
   }
   root.addEventListener('click', (event) => {
     const control = event.target.closest('[data-case-action]');
-    if (!control || control.disabled || !canEdit || updating) return;
-    switch (control.dataset.caseAction) {
-      case 'edit': caseEditor(context, record, getCompanies, update); break;
+    if (!control || control.disabled || updating) return;
+    const key = control.dataset.caseAction;
+    if (key === 'transfer') {
+      if (admin) transferEditor(context, record, assignees, (next) => {
+        update(next);
+        root.querySelector('#cases-record-title')?.focus({ preventScroll: true });
+      });
+      return;
+    }
+    if (!canEdit) return;
+    switch (key) {
+      case 'edit': caseEditor(context, record, statuses, getCompanies, update); break;
       case 'archive':
         confirmChange(context, 'أرشفة المعاملة', 'تظل المعاملة ومرفقاتها متاحة للعرض. يمكنك إعادة فتحها لاحقًا.', 'أرشفة',
           () => context.api(casePath(id), { method: 'PATCH', body: { archived: true } }),
@@ -656,26 +712,30 @@ function formDialog(context, title, submitLabel, fields, submit, danger = false)
   return form;
 }
 
-async function caseEditor(context, current, getCompanies, onSave) {
+async function caseEditor(context, current, statuses, getCompanies, onSave) {
   try {
     const companies = await getCompanies();
     if (!context.root.isConnected) return;
-    const stageFields = [
+    const initialStatus = current?.workflow_status || current?.status || statuses[0]?.[0];
+    const caseFields = [
       field(context, 'text', 'title', 'عنوان المعاملة', current, { max: 200, required: true, autofocus: true, full: true, placeholder: 'مثال: تجديد رخصة المبنى' }),
       field(context, 'text', 'reference', 'الرقم المرجعي', current, { max: 120 }),
       field(context, 'select', 'company_id', 'الشركة المرتبطة', current, { values: [['', 'بدون شركة مرتبطة'], ...companyOptions(companies)] }),
       field(context, 'text', 'owner', 'المسؤول عن المعاملة', current, { max: 150 }),
       field(context, 'text', 'department', 'الجهة أو الإدارة', current, { max: 150 }),
       field(context, 'text', 'category', 'التصنيف', current, { max: 100, placeholder: 'مثال: تراخيص' }),
-      field(context, 'date', 'due_date', 'الموعد المستهدف', current),
+      field(context, 'date', 'due_date', 'الموعد المستهدف', current, { full: true }),
+      field(context, 'select', 'status', 'حالة المعاملة', { status: initialStatus }, { values: statuses, required: true }),
       field(context, 'select', 'priority', 'الأولوية', current || { priority: 'normal' }, { values: priorityOptions }),
       field(context, 'textarea', 'description', 'وصف المعاملة', current, { max: 4000, full: true }),
     ].join('');
-    formDialog(context, current ? 'تعديل المعاملة' : 'معاملة جديدة', current ? 'حفظ التعديلات' : 'إنشاء المعاملة', stageFields,
+    formDialog(context, current ? 'تعديل المعاملة' : 'معاملة جديدة', current ? 'حفظ التعديلات' : 'إنشاء المعاملة', caseFields,
       async (form) => {
+        const body = Object.fromEntries(new FormData(form));
+        if (current && !current.workflow_status && body.status === initialStatus) delete body.status;
         const saved = await context.api(casePath(current?.id), {
           method: current ? 'PATCH' : 'POST',
-          body: Object.fromEntries(new FormData(form)),
+          body,
         });
         return () => {
           onSave(saved);
@@ -687,12 +747,34 @@ async function caseEditor(context, current, getCompanies, onSave) {
   }
 }
 
+function transferEditor(context, record, assignees, onSave) {
+  const available = assignees.filter(({ id }) => id !== record.assignee_user_id);
+  if (!available.length) {
+    context.dialog('نقل المعاملة', '<p>لا يوجد حساب آخر متاح لنقل المعاملة إليه.</p>');
+    return;
+  }
+  const current = record.assignee_name || record.assignee_login || 'غير معيّن';
+  const fields = `<p class="record-field-full cases-transfer-note">الحساب المكلّف حاليًا <bdi>${context.escape(current)}</bdi></p>` +
+    field(context, 'select', 'user_id', 'الحساب الذي تُنقل إليه المعاملة', null, {
+      values: [['', 'اختر حسابًا'], ...userOptions(available)], required: true, autofocus: true, full: true,
+    });
+  formDialog(context, 'نقل المعاملة', 'تأكيد النقل', fields, async (form) => {
+    const next = await context.api(`${casePath(record.id)}/assignment`, {
+      method: 'PATCH', body: { user_id: form.elements.user_id.value },
+    });
+    return () => {
+      onSave(next);
+      context.toast('تم نقل المعاملة إلى الحساب المختار.');
+    };
+  });
+}
+
 function stageEditor(context, id, stage, onSave) {
   const fields = [
     field(context, 'text', 'title', 'اسم المرحلة', stage, { max: 200, required: true, full: true, autofocus: true, placeholder: 'مثال: مراجعة الطلب' }),
     field(context, 'text', 'assignee', 'المسؤول عن المرحلة', stage, { max: 150 }),
-    field(context, 'date', 'due_date', 'الموعد المستهدف', stage),
-    field(context, 'select', 'status', 'الحالة', stage || { status: 'pending' }, { values: stageOptions }),
+    field(context, 'select', 'status', 'حالة المرحلة', stage || { status: 'pending' }, { values: stageOptions }),
+    field(context, 'date', 'due_date', 'الموعد المستهدف', stage, { full: true }),
     field(context, 'textarea', 'description', 'تفاصيل المرحلة', stage, { max: 4000, full: true }),
     field(context, 'textarea', 'notes', 'ملاحظات المتابعة', stage, { max: 4000, full: true }),
   ].join('');
@@ -717,7 +799,7 @@ async function filePayload(file) {
   if (!file?.name) throw fileInputError('اختر ملفًا من جهازك.');
   const extension = file.name.split('.').at(-1).toLowerCase();
   if (!Object.hasOwn(fileMimes, extension)) throw fileInputError('اختر ملف PDF أو صورة JPG أو PNG أو ملف Word أو Excel.');
-  if (!file.size || file.size > 10 * 1024 * 1024) throw fileInputError('اختر ملفًا صالحًا لا يتجاوز 10 ميغابايت.');
+  if (!file.size || file.size > maxAttachmentBytes) throw fileInputError(`اختر ملفًا صالحًا لا يتجاوز ${maxAttachmentMiB} ميغابايت.`);
   const url = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
@@ -730,7 +812,7 @@ async function filePayload(file) {
 function fileEditor(context, id, stageId, file, onSave) {
   const input = file ? '' : `<div class="record-field record-field-full" data-case-field="file">
     <label class="cases-file-picker"><span class="cases-file-picker-title">${context.icon('upload', 23)}<span><strong>اختر ملفًا من جهازك</strong>
-      <small>PDF أو JPG أو PNG أو DOCX أو XLSX حتى 10 ميغابايت</small></span></span>
+      <small>PDF أو JPG أو PNG أو DOCX أو XLSX حتى ${maxAttachmentMiB} ميغابايت</small></span></span>
       <input type="file" name="file" accept="${Object.keys(fileMimes).map((extension) => `.${extension}`).join(',')}" required>
       <span class="record-field-error" hidden></span>
     </label>
@@ -772,6 +854,8 @@ export async function renderCases(context, id, stageId) {
     context.root.innerHTML = `<div class="cases-view"><div class="panel">${caseEmpty(context, 'shield', 'قسم المعاملات مقيّد', 'حسابك لا يملك صلاحية عرض المعاملات.')}</div></div>`;
     return;
   }
-  if (id) await renderDetail(context, id, stageId);
-  else await renderOverview(context);
+  const options = await context.api('/api/cases/options');
+  if (!context.root.isConnected) return;
+  if (id) await renderDetail(context, id, stageId, options);
+  else await renderOverview(context, options);
 }

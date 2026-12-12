@@ -37,36 +37,37 @@ async function verifyDownload(client, path, filename) {
   assert.deepEqual(Buffer.from(await result.arrayBuffer()), Buffer.from(pngBase64, 'base64'));
 }
 
-test('real-estate assets distinguish the registered owner from their associated company', async (t) => {
+test('real-estate assets filter by the registered company or person', async (t) => {
   const { admin } = await fixtures(t);
   const company = await admin.add('owners', companyInput('1'));
   const otherCompany = await admin.add('owners', companyInput('2'));
   const choices = await admin.request('assets/companies');
   assert(choices.some(({ id, name }) => id === company.id && name === company.name));
   const unknownCompany = await admin.request('assets', {
-    method: 'POST', status: 400, body: assetInput('missing-company'),
+    method: 'POST', status: 400, body: assetInput(company.id, { owner_company_id: 'missing-company' }),
   });
-  assert(unknownCompany.fields.company_id);
+  assert(unknownCompany.fields.owner_company_id);
   const missingOwner = await admin.request('assets', {
-    method: 'POST', status: 400, body: assetInput(company.id, { owner_type: 'person' }),
+    method: 'POST', status: 400, body: assetInput(company.id, { owner_type: 'person', owner_person_id: 'missing-person' }),
   });
-  assert(missingOwner.fields.owner_name);
+  assert(missingOwner.fields.owner_person_id);
   const corporate = await admin.add('assets', assetInput(company.id));
   assert.equal(corporate.owner_type, 'company');
   assert.equal(corporate.owner_name, company.name);
   assert.equal(corporate.company_name, company.name);
   assert.equal(corporate.deed_number, '00078162');
   assert.equal(corporate.area, 375.5);
+  const person = await admin.add('people', { name: 'مالك تجريبي مستقل' });
   const individual = await admin.add('assets', assetInput(company.id, {
-    name: 'أرض التحقق', owner_type: 'person', owner_name: 'مالك تجريبي مستقل', property_type: 'land',
+    name: 'أرض التحقق', owner_type: 'person', owner_person_id: person.id, property_type: 'land',
   }));
-  assert.equal(individual.company_id, company.id);
-  assert.equal(individual.company_name, company.name);
-  assert.equal(individual.owner_name, 'مالك تجريبي مستقل');
+  assert.equal(individual.company_id, null);
+  assert.equal(individual.company_name, null);
+  assert.equal(individual.owner_name, person.name);
   await admin.add('assets', assetInput(otherCompany.id, { name: 'أصل مستقل' }));
   const inCompany = await admin.request('assets?company_id=' + company.id);
-  assert.deepEqual(inCompany.map(({ id }) => id).sort(), [corporate.id, individual.id].sort());
-  const personal = await admin.request('assets?company_id=' + company.id + '&owner_type=person&property_type=land');
+  assert.deepEqual(inCompany.map(({ id }) => id), [corporate.id]);
+  const personal = await admin.request('assets?owner_person_id=' + person.id + '&owner_type=person&property_type=land');
   assert.deepEqual(personal.map(({ id }) => id), [individual.id]);
   const edited = await admin.request('assets/' + individual.id, { method: 'PATCH', body: { state: 'sold' } });
   assert.equal(edited.owner_name, individual.owner_name);
@@ -77,44 +78,39 @@ test('real-estate assets distinguish the registered owner from their associated 
   await admin.request('owners/' + company.id, { method: 'DELETE', status: 409 });
 });
 
-test('asset attachments are grouped by affiliated company and follow company changes', async (t) => {
+test('asset attachments follow the owning company', async (t) => {
   const { dbPath, admin } = await fixtures(t);
   const company = await admin.add('owners', companyInput('1'));
   const similarCompany = await admin.add('owners', { ...companyInput('2'), name: company.name });
   const corporate = await admin.add('assets', assetInput(company.id));
-  const sameCompany = await admin.add('assets', assetInput(company.id, { name: 'أصل آخر للشركة' }));
+  const transferred = await admin.add('assets', assetInput(company.id, { name: 'أصل آخر للشركة' }));
   const anotherCompany = await admin.add('assets', assetInput(similarCompany.id));
-  const individual = await admin.add('assets', assetInput(company.id, { owner_type: 'person', owner_name: 'المالك / المسجل' }));
-  const path = `assets/${individual.id}`;
+  const path = `assets/${transferred.id}`;
   const doc = await admin.add(`${path}/documents`, { name: documentTitle, category: 'other', file: sampleFile });
   const download = `${path}/documents/${doc.id}/download`;
-  const filename = `${individual.name} - ${documentTitle}.png`;
+  const filename = `${transferred.name} - ${documentTitle}.png`;
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const files = new FileStorage({ db }, fileRootFor(dbPath));
     const findFolder = db.prepare("SELECT relative_path FROM record_folders WHERE kind = 'assets' AND record_id = ?");
     const folder = (record) => findFolder.get(record.id).relative_path;
     const group = (record) => folder(record).split('/')[1];
-    assert.equal(group(corporate), group(sameCompany));
-    assert.equal(group(corporate), group(individual));
+    assert.equal(group(corporate), group(transferred));
     assert.notEqual(group(corporate), group(anotherCompany));
     assert.ok(group(corporate).startsWith(`${company.name} - `));
 
-    const oldFolder = folder(individual);
+    const oldFolder = folder(transferred);
     const oldFile = files.attachment('assets', doc.id).relative_path;
-    await admin.request(path, { method: 'PATCH', body: { owner_name: 'اسم المالك بعد التعديل' } });
-    assert.equal(folder(individual), oldFolder);
-    assert.equal(files.attachment('assets', doc.id).relative_path, oldFile);
-    await admin.request(path, { method: 'PATCH', body: { company_id: similarCompany.id } });
-    assert.equal(group(individual), group(anotherCompany));
+    await admin.request(path, { method: 'PATCH', body: { owner_company_id: similarCompany.id } });
+    assert.equal(group(transferred), group(anotherCompany));
     assert.equal(existsSync(files.absolutePath(oldFolder)), false);
     assert.equal(existsSync(files.absolutePath(oldFile)), false);
     await verifyDownload(admin, download, filename);
 
     const previousGroup = group(anotherCompany);
     const renamed = await admin.request(`owners/${similarCompany.id}`, { method: 'PATCH', body: { name: 'شركة باسم جديد' } });
-    assert.ok(group(individual).startsWith(`${renamed.name} - `));
-    assert.equal(group(individual), group(anotherCompany));
+    assert.ok(group(transferred).startsWith(`${renamed.name} - `));
+    assert.equal(group(transferred), group(anotherCompany));
     assert.notEqual(group(anotherCompany), previousGroup);
     assert.ok(group(corporate).startsWith(`${company.name} - `));
     assert.equal(existsSync(files.absolutePath(`الأصول العقارية/${previousGroup}`)), false);

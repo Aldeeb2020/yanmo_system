@@ -1,7 +1,8 @@
 import { DomainError } from '../shared/domain.mjs';
+import { maxAttachmentBase64Length } from '../shared/attachment-limits.mjs';
 
 const maxBody = 48 * 1024;
-export const maxDocumentBody = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 64 * 1024;
+export const maxDocumentBody = maxAttachmentBase64Length + 64 * 1024;
 export const contentPolicy = [
   "default-src 'self'", "base-uri 'none'", "object-src 'none'",
   "form-action 'self'", "frame-ancestors 'none'", "img-src 'self' data:",

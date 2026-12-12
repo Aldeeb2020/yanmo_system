@@ -1,7 +1,7 @@
 import { DomainError } from '../../shared/domain.mjs';
 import { json, requestBody, requirePermission } from '../transport.mjs';
 
-export const recordRoute = /^\/api\/(cars|people|owners)(?:\/([a-zA-Z0-9-]{1,64}))?$/;
+export const recordRoute = /^\/api\/(cars|people|owners)(?:\/([a-zA-Z0-9-]{1,64})(\/visit)?)?$/;
 
 export function routeOptions(res, store, permissions) {
   const options = { owners: [], people: [] };
@@ -13,11 +13,15 @@ export function routeOptions(res, store, permissions) {
 }
 
 export async function routeRecords(req, res, url, route, store, user, permissions, refreshUser) {
-  const [, kind, id] = route;
+  const [, kind, id, action] = route;
   const { method } = req;
+  if (action) {
+    if (kind === 'owners' && method === 'POST') return json(res, 200, store.visitCompany(id, user.id, permissions));
+    throw new DomainError('المسار غير موجود.', 404);
+  }
   if (method === 'GET') {
     const result = id ? store.get(kind, id, permissions) :
-      store.list(kind, Object.fromEntries(url.searchParams), permissions);
+      store.list(kind, Object.fromEntries(url.searchParams), permissions, user.id);
     return json(res, 200, result);
   }
   if ((method === 'POST' && !id) || (method === 'PATCH' && id)) {

@@ -8,14 +8,33 @@ const propertyTypes = ['land', 'building', 'unit'];
 const uses = ['residential', 'commercial', 'mixed', 'industrial', 'agricultural', 'other'];
 const assetStates = ['active', 'sold', 'archived'];
 const ownerTypes = ['company', 'person'];
-const assetFields = [
+const legacyAssetFields = [
   'name', 'company_id', 'owner_type', 'owner_name', 'property_type', 'use', 'city', 'district', 'address',
   'area', 'parcel_number', 'plan_number', 'deed_number', 'registry_number', 'notes', 'state'
 ];
+const linkedAssetFields = [...legacyAssetFields, 'owner_company_id', 'owner_person_id'];
+const assetFields = linkedAssetFields.filter((key) => key !== 'company_id');
 const documentFields = ['category', 'name', 'authority', 'reference_number', 'issue_date', 'expiry_date', 'notes', 'archived'];
-const assetSelect = `SELECT a.*, c.name AS company_name,
-  CASE a.owner_type WHEN 'company' THEN c.name ELSE a.owner_name END AS registered_owner_name
-  FROM assets a JOIN owners c ON c.id = a.company_id`;
+export const assetOwnerNameSql = `CASE a.owner_type WHEN 'company' THEN coalesce(oc.name, a.owner_name)
+  ELSE coalesce(op.name, a.owner_name) END`;
+export const assetOwnershipSource = `assets a LEFT JOIN owners oc ON oc.id = a.owner_company_id
+  LEFT JOIN people op ON op.id = a.owner_person_id`;
+const legacyAssetOwnerNameSql = "CASE a.owner_type WHEN 'company' THEN c.name ELSE a.owner_name END";
+const companyOwnerId = {
+  6: "CASE WHEN a.owner_type = 'company' THEN a.company_id END",
+  29: "CASE WHEN a.owner_type = 'company' THEN coalesce(a.owner_company_id, a.company_id) END",
+  30: 'a.owner_company_id',
+};
+const assetSelect = {
+  6: `SELECT a.*, c.name AS company_name, ${legacyAssetOwnerNameSql} AS registered_owner_name
+    FROM assets a JOIN owners c ON c.id = a.company_id`,
+  29: `SELECT a.*, c.name AS company_name, ${assetOwnerNameSql} AS registered_owner_name
+    FROM assets a LEFT JOIN owners c ON c.id = a.company_id
+    LEFT JOIN owners oc ON oc.id = ${companyOwnerId[29]}
+    LEFT JOIN people op ON op.id = a.owner_person_id`,
+  30: `SELECT a.*, a.owner_company_id AS company_id, oc.name AS company_name, ${assetOwnerNameSql} AS registered_owner_name
+    FROM ${assetOwnershipSource}`,
+};
 const documentColumns = 'd.*, a.name AS asset_name, f.filename, f.mime_type, f.size';
 const documentSource = 'FROM asset_documents d JOIN assets a ON a.id = d.asset_id';
 const legacyDocumentSelect = `SELECT ${documentColumns} ${documentSource}
@@ -47,7 +66,44 @@ function areaValue(value, errors) {
   return numeric;
 }
 
-function readAsset(payload, prior, database) {
+function registeredCompany(database, id) {
+  return database.prepare("SELECT name FROM owners WHERE id = ? AND type = 'company'").get(id);
+}
+
+function readAssetOwner(payload, prior, record, database, errors) {
+  const previousOwner = prior?.owner_type === record.owner_type ? prior : null;
+  const read = input(payload, previousOwner, errors);
+  let companyId = read('owner_company_id', { max: 100 });
+  const personId = read('owner_person_id', { max: 100 });
+  if (record.owner_type === 'company') {
+    if (personId) errors.owner_person_id = 'اختر شركة لتكون المالك المسجل.';
+    let companyField = 'owner_company_id';
+    if (!companyId && !Object.hasOwn(payload, 'owner_company_id')) {
+      if (!previousOwner && record.company_id === undefined && Object.hasOwn(payload, 'company_id')) {
+        companyField = 'company_id';
+        companyId = read(companyField, { max: 100 });
+      } else companyId = previousOwner ? previousOwner.company_id : record.company_id;
+    }
+    const company = companyId && registeredCompany(database, companyId);
+    if (!company) errors[companyField] = 'اختر الشركة المالكة من سجل الشركات.';
+    const snapshot = previousOwner?.owner_company_id === companyId && previousOwner?.owner_name;
+    return { owner_company_id: companyId, owner_person_id: null, owner_name: snapshot || company?.name || null };
+  }
+  if (record.owner_type === 'person') {
+    if (companyId) errors.owner_company_id = 'اختر فردًا ليكون المالك المسجل.';
+    if (personId) {
+      const person = database.prepare('SELECT name FROM people WHERE id = ?').get(personId);
+      if (!person) errors.owner_person_id = 'اختر المالك من سجل الأفراد.';
+      const snapshot = previousOwner?.owner_person_id === personId && previousOwner?.owner_name;
+      return { owner_company_id: null, owner_person_id: personId, owner_name: snapshot || person?.name || null };
+    }
+    const legacyName = input(payload, previousOwner?.owner_person_id ? null : previousOwner, errors)('owner_name', { required: true });
+    return { owner_company_id: null, owner_person_id: null, owner_name: legacyName };
+  }
+  return {};
+}
+
+function readAsset(payload, prior, database, schema) {
   requireBody(payload);
   const errors = {};
   const read = input(payload, prior, errors);
@@ -55,9 +111,7 @@ function readAsset(payload, prior, database) {
   const state = Object.hasOwn(payload, 'state') || prior ? read('state', { required: true, options: assetStates }) : 'active';
   const record = {
     name: read('name', { required: true }),
-    company_id: read('company_id', { required: true, max: 100 }),
     owner_type: ownerType,
-    owner_name: ownerType === 'person' ? read('owner_name', { required: true }) : null,
     property_type: read('property_type', { required: true, options: propertyTypes }),
     use: read('use', { required: true, options: uses }),
     city: read('city', { required: true, max: 100 }),
@@ -71,15 +125,19 @@ function readAsset(payload, prior, database) {
     notes: read('notes', { max: 4000 }),
     state
   };
-  if (record.company_id && !database.prepare("SELECT 1 FROM owners WHERE id = ? AND type = 'company'").get(record.company_id)) {
-    errors.company_id = 'اختر شركة من سجل الشركات.';
+  if (schema < 30) {
+    record.company_id = read('company_id', { required: schema < 29, max: 100 });
+    if (record.company_id && !registeredCompany(database, record.company_id)) errors.company_id = 'اختر شركة من سجل الشركات.';
   }
+  if (schema >= 29) Object.assign(record, readAssetOwner(payload, prior, record, database, errors));
+  else record.owner_name = ownerType === 'person' ? read('owner_name', { required: true }) : null;
   if (Object.keys(errors).length) throw validation(errors);
   return record;
 }
 
 function presentAsset(row) {
   const { registered_owner_name: name, ...asset } = row;
+  if (Object.hasOwn(asset, 'owner_company_id') && asset.owner_type === 'company') asset.owner_company_id ??= asset.company_id;
   return { ...asset, owner_name: name };
 }
 
@@ -117,19 +175,46 @@ export class Assets {
     return this.db.prepare("SELECT id, name, type FROM owners WHERE type = 'company' ORDER BY name, id").all();
   }
 
+  ownerOptions(permissions) {
+    requirePermission(permissions, 'assets:edit');
+    return {
+      companies: this.db.prepare("SELECT id, name FROM owners WHERE type = 'company' ORDER BY name, id").all(),
+      people: this.db.prepare('SELECT id, name FROM people ORDER BY name, id').all(),
+    };
+  }
+
+  ownerFilters(permissions) {
+    requirePermission(permissions, 'assets:view');
+    const schema = this.store.assetOwnerSchema();
+    return {
+      companies: this.db.prepare(`SELECT DISTINCT o.id, o.name FROM assets a
+        JOIN owners o ON o.id = ${companyOwnerId[schema]} WHERE o.type = 'company' ORDER BY o.name, o.id`).all(),
+      people: schema < 29 ? [] : this.db.prepare(`SELECT DISTINCT p.id, p.name FROM assets a
+        JOIN people p ON p.id = a.owner_person_id ORDER BY p.name, p.id`).all(),
+    };
+  }
+
   list(query, permissions) {
     requirePermission(permissions, 'assets:view');
+    const schema = this.store.assetOwnerSchema();
     const filters = [];
     const params = [];
-    for (const key of ['company_id', 'property_type', 'owner_type', 'state']) {
+    const filterColumns = {
+      company_id: schema === 30 ? companyOwnerId[schema] : 'a.company_id',
+      owner_company_id: companyOwnerId[schema], owner_person_id: schema >= 29 ? 'a.owner_person_id' : 'NULL',
+      owner_type: 'a.owner_type', property_type: 'a.property_type', state: 'a.state',
+    };
+    for (const [key, column] of Object.entries(filterColumns)) {
       if (typeof query[key] === 'string' && query[key]) {
-        filters.push(`a.${key} = ?`);
+        filters.push(`${column} = ?`);
         params.push(query[key]);
       }
     }
     const term = normalizeDigits(String(query.q ?? '').trim()).toLowerCase();
     if (term) {
-      const columns = ['a.name', 'c.name', 'a.owner_name', 'a.city', 'a.district', 'a.parcel_number', 'a.plan_number', 'a.deed_number', 'a.registry_number'];
+      const columns = ['a.name', schema >= 29 ? assetOwnerNameSql : legacyAssetOwnerNameSql,
+        'a.city', 'a.district', 'a.parcel_number', 'a.plan_number', 'a.deed_number', 'a.registry_number'];
+      if (schema < 30) columns.push('c.name');
       const pattern = `%${term.replace(/[%_\\]/g, '\\$&')}%`;
       filters.push(`(${columns.map((column) => `yanmu_search_text(${column}) LIKE ? ESCAPE '\\'`).join(' OR ')})`);
       params.push(...columns.map(() => pattern));
@@ -138,17 +223,18 @@ export class Assets {
     const paged = /^\d+$/.test(query.limit ?? '');
     if (paged) params.push(Math.max(1, Math.min(500, Number(query.limit))),
       /^\d+$/.test(query.offset ?? '') ? Math.min(1_000_000, Number(query.offset)) : 0);
-    return this.db.prepare(`${assetSelect}${where} ORDER BY a.name, a.id${paged ? ' LIMIT ? OFFSET ?' : ''}`)
+    return this.db.prepare(`${assetSelect[schema]}${where} ORDER BY a.name, a.id${paged ? ' LIMIT ? OFFSET ?' : ''}`)
       .all(...params).map(presentAsset);
   }
 
   forCompany(companyId, permissions) {
-    return this.list({ company_id: companyId }, permissions);
+    return this.list({ owner_company_id: companyId }, permissions);
   }
 
   get(id, permissions) {
     requirePermission(permissions, 'assets:view');
-    const row = this.db.prepare(`${assetSelect} WHERE a.id = ?`).get(id);
+    const select = assetSelect[this.store.assetOwnerSchema()];
+    const row = this.db.prepare(`${select} WHERE a.id = ?`).get(id);
     if (!row) throw missing();
     return { ...presentAsset(row), documents: this.readDocuments(id) };
   }
@@ -166,9 +252,11 @@ export class Assets {
   writeAsset(payload, actor, id) {
     const prior = id ? this.db.prepare('SELECT * FROM assets WHERE id = ?').get(id) : null;
     if (id && !prior) throw missing();
-    const record = readAsset(payload, prior, this.db);
+    const schema = this.store.assetOwnerSchema();
+    const record = readAsset(payload, prior, this.db, schema);
     const savedId = id || randomUUID();
-    const changed = writeRecord(this.db, 'assets', assetFields, record, prior, savedId);
+    const fields = schema < 29 ? legacyAssetFields : schema === 29 ? linkedAssetFields : assetFields;
+    const changed = writeRecord(this.db, 'assets', fields, record, prior, savedId);
     this.files?.ensureRecord('assets', savedId, record.name, Boolean(prior && changed.includes('name')));
     this.audit(prior ? 'update' : 'create', 'assets', savedId, savedId, actor, changed);
     return savedId;
@@ -286,11 +374,12 @@ export class Assets {
     return { filename: documentFilename(name, mime_type, asset_name), mime_type, size, data: Buffer.from(data) };
   }
 
-  alerts(permissions) {
+  alerts(permissions, { includeItems = true } = {}) {
     if (!permissions.has('assets:view')) return { count: 0, items: [] };
+    const { count } = this.db.prepare('SELECT count(*) AS count FROM assets').get();
+    if (!includeItems) return { count, items: [] };
     const today = riyadhDay();
     const threshold = dateAfter(today, 30);
-    const { count } = this.db.prepare('SELECT count(*) AS count FROM assets').get();
     const rows = this.db.prepare(`SELECT a.id, a.name, d.id AS document_id, d.name AS subtitle, d.expiry_date AS date
       FROM asset_documents d JOIN assets a ON a.id = d.asset_id
       WHERE d.archived = 0 AND a.state = 'active' AND d.expiry_date <> '' AND d.expiry_date < ?

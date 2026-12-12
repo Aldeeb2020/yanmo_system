@@ -3,31 +3,37 @@ import { documentTabs, legalForms, renderRecordDocuments, reportLink } from '/co
 const sections = {
   cars: {
     title: 'سيارات الشركة', singular: 'السيارة', add: 'إضافة سيارة', icon: 'car',
+    headingIcons: ['shield', 'car', 'calendar'],
     description: 'إدارة الأسطول والملكية والتفويض ومواعيد تجديد المستندات.',
     search: 'ابحث باسم السيارة أو المالك أو اللوحة أو الرقم التسلسلي أو الهيكل',
+    orderHint: 'مرتبة حسب انتهاء التأمين',
     columns: ['السيارة', 'المالك المسجّل', 'المستخدم الفعلي', 'التأمين', 'الفحص الدوري', 'الاستمارة'],
     empty: 'لا توجد سيارات مسجلة',
   },
   people: {
     title: 'أفراد الشركة', singular: 'الفرد', add: 'إضافة فرد', icon: 'users',
-    description: 'ملفات الأفراد وبيانات التواصل ومواعيد انتهاء الإقامات.',
+    headingIcons: ['phone', 'users', 'shield'],
+    description: 'ملفات الأفراد وبيانات التواصل ومواعيد انتهاء الهوية والإقامة.',
     search: 'ابحث بالاسم أو رقم الهوية أو الإقامة أو الجوال',
-    columns: ['الاسم الكامل', 'نوع الفرد', 'الجوال', 'البريد الإلكتروني', 'انتهاء الإقامة'],
+    orderHint: 'انتهاء الهوية أو الإقامة · الأقدم أولًا',
+    columns: ['الاسم الكامل', 'نوع الفرد', 'الجوال', 'البريد الإلكتروني', 'انتهاء الهوية أو الإقامة'],
     empty: 'لا يوجد أفراد مسجلون',
   },
   owners: {
     title: 'سجل الشركات', singular: 'الشركة', add: 'إضافة شركة', icon: 'building',
+    headingIcons: ['file', 'building', 'check'],
     description: 'بيانات الشركات وسجلاتها الرسمية والسيارات المسجلة باسمها.',
     search: 'ابحث باسم الشركة أو السجل التجاري أو الرقم الموحد',
-    columns: ['اسم الشركة', 'رقم السجل التجاري', 'الرقم الموحد', 'المدينة', 'النشاط'],
+    columns: ['اسم الشركة', 'رقم السجل التجاري', 'الرقم الموحد', 'المدينة'],
     empty: 'لا توجد شركات مسجلة',
   },
 };
 
-const documents = [
+const vehicleDocuments = [
   ['insurance', 'التأمين', 'shield'], ['inspection', 'الفحص الدوري', 'check'],
-  ['registration', 'الاستمارة', 'file'], ['residency', 'الإقامة', 'user'],
+  ['registration', 'الاستمارة', 'file'],
 ];
+const identityDocuments = { saudi: ['national_id', 'الهوية الوطنية', 'shield'], expat: ['residency', 'الإقامة', 'user'] };
 const statusOptions = [
   ['expired', 'منتهي'], ['today', 'ينتهي اليوم'], ['soon', 'خلال 29 يومًا'],
   ['valid', '30 يومًا فأكثر'], ['missing', 'التاريخ غير مسجل'],
@@ -36,11 +42,18 @@ const peopleTypes = [['saudi', 'سعودي'], ['expat', 'غير سعودي']];
 const carOwnerTypes = [['company', 'شركة'], ['individual', 'شخص']];
 const existingIndividualOwner = 'existing-individual-owner';
 const filters = new WeakMap();
+const companyVisitRequests = new WeakMap();
 const pageSize = 12;
 const emptyValue = '—';
 
 function typeName(value, types) {
   return types.find(([key]) => key === value)?.[1] || emptyValue;
+}
+
+function personDocumentLabel(type) {
+  if (type === 'expat') return 'رقم الإقامة';
+  if (type === 'saudi') return 'رقم الهوية الوطنية';
+  return 'رقم الهوية أو الإقامة';
 }
 
 function urlFor(kind, id) {
@@ -66,10 +79,11 @@ function listFilter(context, name, label, choices, state) {
 function listFilters(context, kind, state) {
   if (kind === 'cars') {
     return listFilter(context, 'owner_type', 'نوع المالك', carOwnerTypes, state) +
-      documents.slice(0, 3).map(([key, label]) => listFilter(context, `${key}_status`, label, statusOptions, state)).join('');
+      vehicleDocuments.map(([key, label]) => listFilter(context, `${key}_status`, label, statusOptions, state)).join('');
   }
   if (kind === 'people') {
-    return listFilter(context, 'type', 'نوع الفرد', peopleTypes, state) + listFilter(context, 'residency_status', 'حالة الإقامة', statusOptions, state);
+    return listFilter(context, 'type', 'نوع الفرد', peopleTypes, state) +
+      listFilter(context, 'identity_status', 'حالة الهوية أو الإقامة', statusOptions, state);
   }
   return '';
 }
@@ -96,16 +110,17 @@ function listRows(context, kind, records, columns) {
         recordLink(context, kind, record, caption),
         `<div class="record-vehicle-owner">${valueText(context, record.owner_name)}<small>${typeName(record.owner_type, carOwnerTypes)}</small></div>`,
         valueText(context, record.driver_name || 'غير مفوّضة'),
-        ...documents.slice(0, 3).map(([key]) => dateCell(context, record, key)),
+        ...vehicleDocuments.map(([key]) => dateCell(context, record, key)),
       ];
     } else if (kind === 'people') {
       const documentNumber = context.can('sensitive:view') && record.doc_number ? valueText(context, record.doc_number, 'ltr') : '';
+      const identity = identityDocuments[record.type];
       cells = [
         recordLink(context, kind, record, documentNumber),
         `<span class="record-tag">${typeName(record.type, peopleTypes)}</span>`,
         valueText(context, record.mobile, 'ltr'),
         valueText(context, record.email, 'ltr'),
-        record.type === 'expat' ? dateCell(context, record, 'residency') : '<span class="muted">لا ينطبق</span>',
+        identity ? dateCell(context, record, identity[0]) : `<span class="muted">${emptyValue}</span>`,
       ];
     } else {
       cells = [
@@ -113,7 +128,6 @@ function listRows(context, kind, records, columns) {
         valueText(context, record.cr_number, 'ltr'),
         valueText(context, record.unified_number, 'ltr'),
         valueText(context, record.city),
-        valueText(context, record.activity),
       ];
     }
     return `<tr role="row">
@@ -146,7 +160,7 @@ async function showList(context, kind, openNew) {
   const canView = context.can(`${kind}:view`);
   const canSeeSensitive = context.can('sensitive:view');
   const actions = `<div class="record-heading-actions">${canView ? reportLink(context, kind) : ''}${canEdit ? `<a class="button primary" href="#${kind}/new">${context.icon('plus', 19)}${meta.add}</a>` : ''}</div>`;
-  const title = `<div class="page-heading"><div><h1>${meta.title}</h1><p>${meta.description}</p></div>${actions}</div>`;
+  const title = context.featureHeading(meta.title, meta.description, actions, meta.headingIcons);
   const openCreation = async () => {
     if (!openNew || !canEdit || !context.root.isConnected) return;
     const node = await launchForm(context, kind, null);
@@ -160,8 +174,9 @@ async function showList(context, kind, openNew) {
     return;
   }
   const search = kind === 'people' && !canSeeSensitive ? 'ابحث بالاسم أو الجوال' : meta.search;
+  const orderHint = meta.orderHint ? `<span class="record-sort">${context.icon('calendar', 16)}${meta.orderHint}</span>` : '';
   context.root.innerHTML = `${title}
-    <section class="panel records-list"><div class="records-toolbar"><div class="records-list-title"><span class="records-glyph">${context.icon(meta.icon)}</span><div><h2>السجلات</h2><p data-result-count aria-live="polite">جارٍ التحميل</p></div></div>${kind === 'cars' ? `<span class="record-sort">${context.icon('calendar', 16)}مرتبة حسب انتهاء التأمين</span>` : ''}</div>
+    <section class="panel records-list"><div class="records-toolbar"><div class="records-list-title"><span class="records-glyph">${context.icon(meta.icon)}</span><div><h2>السجلات</h2><p data-result-count aria-live="polite">جارٍ التحميل</p></div></div>${orderHint}</div>
     <form class="record-filters" role="search"><label class="record-search">${context.icon('search', 19)}<input type="search" name="q" value="${context.escape(state.q)}" placeholder="${search}" aria-label="${search}"></label>${listFilters(context, kind, state)}<button class="record-reset" type="button" data-reset hidden>مسح الفلاتر</button></form>
     <div data-record-list aria-busy="true"></div></section>`;
   const form = context.root.querySelector('.record-filters');
@@ -185,6 +200,11 @@ async function showList(context, kind, openNew) {
     userFilters.set(kind, active);
     results.setAttribute('aria-busy', 'true');
     try {
+      const pendingVisit = kind === 'owners' ? companyVisitRequests.get(context.user) : null;
+      if (pendingVisit) {
+        await pendingVisit.promise;
+        if (version !== current || !results.isConnected) return;
+      }
       const query = new URLSearchParams(active).toString();
       const next = await context.api(`${urlFor(kind)}${query ? `?${query}` : ''}`);
       if (version !== current || !results.isConnected) return;
@@ -267,16 +287,17 @@ function carDetails(context, record, editable) {
     !record.driver_id && record.driver_label ? 'الاسم الوارد في المصدر' : '');
   const info = [['رقم اللوحة', record.plate], ['الطراز', record.model], ['الرقم التسلسلي', record.serial], ['رقم الهيكل', record.vin]];
   return `<div class="record-detail-grid">${detailPanel(context, 'بيانات السيارة', 'car', `<dl class="record-definitions">${info.map(([label, value]) => definition(context, label, value)).join('')}</dl>`)}${detailPanel(context, 'الملكية والتفويض', 'link', `<div class="record-related-list">${ownerLink}${driverLink}</div>`)}</div>
-    ${detailPanel(context, 'مواعيد المستندات', 'calendar', `<div class="record-documents">${documents.slice(0, 3).map((descriptor) => documentPanel(context, record, descriptor, editable)).join('')}</div>`)}`;
+    ${detailPanel(context, 'مواعيد المستندات', 'calendar', `<div class="record-documents">${vehicleDocuments.map((descriptor) => documentPanel(context, record, descriptor, editable)).join('')}</div>`)}`;
 }
 
 function peopleDetails(context, record, editable) {
+  const identity = identityDocuments[record.type];
   const data = [definition(context, 'نوع الفرد', typeName(record.type, peopleTypes)), definition(context, 'تاريخ الميلاد', record.birth_date ? context.formatDate(record.birth_date) : ''), definition(context, 'العنوان الوطني', record.address)];
   const contacts = [definition(context, 'الجوال', record.mobile, 'ltr'), definition(context, 'البريد الإلكتروني', record.email, 'ltr')];
-  if (context.can('sensitive:view')) data.push(definition(context, record.type === 'expat' ? 'رقم الإقامة' : 'رقم الهوية الوطنية', record.doc_number, 'ltr'));
+  if (context.can('sensitive:view')) data.push(definition(context, personDocumentLabel(record.type), record.doc_number, 'ltr'));
   const banking = context.can('sensitive:view') ? detailPanel(context, 'البيانات البنكية', 'shield', `<dl class="record-definitions">${definition(context, 'رقم الحساب البنكي', record.bank_account, 'ltr')}${definition(context, 'الآيبان', record.iban, 'ltr')}</dl>`) : '';
   return `<div class="record-detail-grid">${detailPanel(context, 'البيانات الشخصية', 'user', `<dl class="record-definitions">${data.join('')}</dl>`)}${detailPanel(context, 'بيانات التواصل', 'phone', `<dl class="record-definitions">${contacts.join('')}</dl>`)}</div>
-    ${record.type === 'expat' ? detailPanel(context, 'متابعة الإقامة', 'calendar', `<div class="record-documents">${documentPanel(context, record, documents[3], editable)}</div>`) : ''}${banking}
+    ${identity ? detailPanel(context, `متابعة ${identity[1]}`, 'calendar', `<div class="record-documents">${documentPanel(context, record, identity, editable)}</div>`) : ''}${banking}
     ${associatedCars(context, 'السيارات المسجلة باسم الفرد', record.owned_cars)}${associatedCars(context, 'السيارات المفوضة', record.cars)}`;
 }
 
@@ -306,17 +327,18 @@ async function showCompanyAssets(context, company) {
   const companyId = encodeURIComponent(company.id);
   const canEdit = context.can('assets:edit');
   const canView = context.can('assets:view');
-  const buttons = `<div class="company-asset-actions">${canView ? `<a class="button secondary" href="#assets/company/${companyId}">عرض الأصول</a>` : ''}${canEdit ? `<a class="button secondary" href="#assets/new/${companyId}">${context.icon('plus', 16)}إضافة أصل عقاري</a>` : ''}</div>`;
-  const title = 'الأصول العقارية التي تتابعها الشركة';
-  target.innerHTML = detailPanel(context, title, 'property', buttons);
+  const add = canEdit ? `<a class="button secondary" href="#assets/new/${companyId}">${context.icon('plus', 16)}إضافة أصل عقاري</a>` : '';
+  const buttons = (count) => `<div class="company-asset-actions">${canView ? `<a class="button secondary" href="#assets/company/${companyId}">عرض الأصول المملوكة${count === undefined ? '' : ` (${count})`}</a>` : ''}${add}</div>`;
+  const title = 'الأصول المملوكة';
+  target.innerHTML = detailPanel(context, title, 'property', buttons());
   if (!canView) return;
   try {
-    const assets = await context.api(`/api/assets?company_id=${companyId}`);
+    const assets = await context.api(`/api/assets?owner_type=company&owner_company_id=${companyId}`);
     if (!target.isConnected) return;
-    const entries = assets.length ? `<div class="record-related-list">${assets.slice(0, 5).map((asset) => relation(context, 'assets', asset.id, 'أصل عقاري', asset.name, 'property', asset.city ? valueText(context, asset.city) : '')).join('')}</div>` : empty(context, 'property', 'لا توجد أصول عقارية مرتبطة');
-    target.innerHTML = detailPanel(context, title, 'property', `${entries}${buttons}`);
+    const entries = assets.length ? `<div class="record-related-list">${assets.slice(0, 5).map((asset) => relation(context, 'assets', asset.id, 'أصل عقاري', asset.name, 'property', asset.city ? valueText(context, asset.city) : '')).join('')}</div>` : empty(context, 'property', 'لا توجد أصول مسجّلة باسم الشركة');
+    target.innerHTML = detailPanel(context, title, 'property', `${entries}${buttons(assets.length)}`);
   } catch (error) {
-    if (target.isConnected) target.innerHTML = detailPanel(context, title, 'property', `${empty(context, 'alert', 'تعذّر تحميل الأصول العقارية', error.message)}${buttons}`);
+    if (target.isConnected) target.innerHTML = detailPanel(context, title, 'property', `${empty(context, 'alert', 'تعذّر تحميل الأصول العقارية', error.message)}${buttons()}`);
   }
 }
 
@@ -338,11 +360,12 @@ async function showDetail(context, kind, id) {
     <div class="page-heading"><div class="record-detail-heading"><span class="records-glyph">${context.icon(meta.icon, 25)}</span><div><h1>${context.escape(record.name)}</h1>${caption ? `<p><bdi>${context.escape(caption)}</bdi></p>` : ''}</div></div>${actions}</div>
     ${documentTabs(context, kind, id)}${content}${editable ? `<div class="record-delete-area"><button class="record-text-button record-delete" type="button">${context.icon('trash', 17)}حذف ${meta.singular}</button></div>` : ''}</div>`;
   if (kind === 'owners') showCompanyAssets(context, record);
-  if (!editable) return;
+  if (!editable) return true;
   const refresh = () => showDetail(context, kind, id).catch((error) => context.toast(error.message, 'error'));
   context.root.querySelector('[data-edit-record]').addEventListener('click', () => launchForm(context, kind, record, refresh));
   context.root.querySelectorAll('[data-renew]').forEach((button) => button.addEventListener('click', () => launchForm(context, kind, record, refresh, button.dataset.renew)));
   context.root.querySelector('.record-delete').addEventListener('click', () => confirmDelete(context, kind, record));
+  return true;
 }
 
 function field(context, name, label, config = {}) {
@@ -379,25 +402,29 @@ function buildCarForm(context, record, options) {
   const addCompany = context.can('owners:edit') ? `<button type="button" class="record-text-button" data-add-company>${context.icon('plus', 16)}إضافة شركة</button>` : '';
   const relations = `${type}<div class="record-owner-select" data-car-company-owner>${company}${addCompany}</div>${individual}` +
     input('driver_id', 'المستخدم الفعلي', { choices: [['', record.driver_label ? `المصدر · ${record.driver_label}` : 'غير مفوّضة'], ...personOptions(options.people)] });
-  const expiry = documents.slice(0, 3).map(([key, label]) => input(`${key}_expiry`, `انتهاء ${label}`, { type: 'date', required: !record.id || Boolean(record[`${key}_expiry`]) })).join('');
+  const expiry = vehicleDocuments.map(([key, label]) => input(`${key}_expiry`, `انتهاء ${label}`, { type: 'date', required: !record.id || Boolean(record[`${key}_expiry`]) })).join('');
   return formGroup('بيانات السيارة', data) + formGroup('الملكية والتفويض', relations) + formGroup('تواريخ الانتهاء', expiry);
 }
 
 function buildPersonForm(context, record, editing, sensitive) {
   const input = (key, label, config = {}) => field(context, key, label, { value: record[key], ...config });
-  const required = (key) => !editing || Boolean(record[key]);
-  const details = input('type', 'نوع الفرد', { choices: peopleTypes, value: record.type || 'saudi', disabled: editing && !sensitive }) + input('name', 'الاسم الكامل', { required: true }) + input('birth_date', 'تاريخ الميلاد', { type: 'date', required: required('birth_date') }) + input('residency_expiry', 'تاريخ انتهاء الإقامة', { type: 'date' }) + input('address', 'العنوان الوطني', { type: 'textarea', full: true, required: required('address') });
-  const identity = sensitive || !editing ? input('doc_number', 'رقم الهوية الوطنية', { numeric: true, required: true }) : '';
-  const contact = input('mobile', 'الجوال السعودي', { numeric: true, required: required('mobile') }) + input('email', 'البريد الإلكتروني', { type: 'email', required: required('email') });
-  const bank = sensitive || !editing ? formGroup('البيانات البنكية', input('bank_account', 'رقم الحساب البنكي', { numeric: true, required: required('bank_account') }) + input('iban', 'الآيبان', { required: required('iban') })) : '';
+  const details = input('name', 'الاسم الكامل', { required: true, full: true })
+    + input('type', 'نوع الفرد', { choices: [['', 'غير محدد'], ...peopleTypes], value: record.type ?? '', disabled: editing && !sensitive })
+    + input('birth_date', 'تاريخ الميلاد', { type: 'date' })
+    + input('national_id_expiry', 'تاريخ انتهاء الهوية الوطنية', { type: 'date' })
+    + input('residency_expiry', 'تاريخ انتهاء الإقامة', { type: 'date' })
+    + input('address', 'العنوان الوطني', { type: 'textarea', full: true });
+  const identity = sensitive || !editing ? input('doc_number', personDocumentLabel(record.type), { numeric: true }) : '';
+  const contact = input('mobile', 'الجوال السعودي', { numeric: true }) + input('email', 'البريد الإلكتروني', { type: 'email' });
+  const bank = sensitive || !editing ? formGroup('البيانات البنكية', input('bank_account', 'رقم الحساب البنكي', { numeric: true }) + input('iban', 'الآيبان')) : '';
   return formGroup('البيانات الشخصية', details + identity) + formGroup('بيانات التواصل', contact) + bank;
 }
 
 function buildCompanyForm(context, record) {
   const input = (key, label, config = {}) => field(context, key, label, { value: record[key], ...config });
   const official = input('name', 'اسم الشركة', { required: true, full: true })
-    + input('cr_number', 'رقم السجل التجاري', { numeric: true, required: true })
-    + input('unified_number', 'الرقم الموحد', { numeric: true, required: true })
+    + input('cr_number', 'رقم السجل التجاري', { numeric: true, required: !record.id || Boolean(record.cr_number) })
+    + input('unified_number', 'الرقم الموحد', { numeric: true, required: !record.id || Boolean(record.unified_number) })
     + input('legal_form', 'الشكل القانوني', { choices: [['', 'غير محدد'], ...legalForms] })
     + input('activity', 'النشاط');
   const contact = input('city', 'المدينة') + input('phone', 'الهاتف', { type: 'tel' })
@@ -431,10 +458,10 @@ function synchronizeCarOwner(form) {
 function synchronizePersonFields(form) {
   const type = form.elements.namedItem('type');
   const update = () => {
-    const expat = type.value === 'expat';
-    showField(form, 'residency_expiry', expat, true);
+    showField(form, 'national_id_expiry', type.value === 'saudi');
+    showField(form, 'residency_expiry', type.value === 'expat');
     const documentLabel = form.querySelector('[data-field="doc_number"] .record-label');
-    if (documentLabel) documentLabel.textContent = expat ? 'رقم الإقامة' : 'رقم الهوية الوطنية';
+    if (documentLabel) documentLabel.textContent = personDocumentLabel(type.value);
   };
   type.addEventListener('change', update);
   update();
@@ -527,6 +554,11 @@ async function launchForm(context, kind, existing, onSuccess, focusName) {
       }
       delete body.owner_type;
     }
+    if (kind === 'owners' && editing) {
+      for (const key of ['cr_number', 'unified_number']) {
+        if (!record[key] && !body[key].trim()) delete body[key];
+      }
+    }
     saving = true;
     submit.disabled = true;
     cancel.disabled = true;
@@ -572,9 +604,26 @@ function confirmDelete(context, kind, record) {
   });
 }
 
+function recordCompanyVisit(context, kind, id) {
+  if (kind !== 'owners' || !context.user || !context.root.isConnected) return;
+  const previous = companyVisitRequests.get(context.user);
+  if (previous?.id === id) return;
+  const visit = async () => {
+    if (context.isAccountCurrent?.() === false) return;
+    try {
+      await context.api(`${urlFor(kind, id)}/visit`, { method: 'POST', signal: AbortSignal.timeout(3000) });
+    } catch { /* The record remains open if recency cannot be saved. */ }
+  };
+  const pending = { id, promise: previous ? previous.promise.then(visit) : visit() };
+  companyVisitRequests.set(context.user, pending);
+  void pending.promise.then(() => {
+    if (companyVisitRequests.get(context.user) === pending) companyVisitRequests.delete(context.user);
+  });
+}
+
 export async function renderRecords(context, kind, id, mode, documentId) {
   if (id && id !== 'new' && mode === 'documents') {
-    await renderRecordDocuments(context, kind, id, documentId);
+    if (await renderRecordDocuments(context, kind, id, documentId)) recordCompanyVisit(context, kind, id);
     return;
   }
   const meta = sections[kind];
@@ -582,6 +631,7 @@ export async function renderRecords(context, kind, id, mode, documentId) {
     context.root.innerHTML = `<div class="panel">${empty(context, 'shield', 'هذا القسم مقيد', `حسابك لا يملك صلاحية عرض ${meta.title}.`)}</div>`;
     return;
   }
-  if (id && id !== 'new') await showDetail(context, kind, id);
-  else await showList(context, kind, id === 'new');
+  if (id && id !== 'new') {
+    if (await showDetail(context, kind, id)) recordCompanyVisit(context, kind, id);
+  } else await showList(context, kind, id === 'new');
 }

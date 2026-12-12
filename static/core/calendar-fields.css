@@ -1,0 +1,45 @@
+.calendar-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+  align-items: end;
+  gap: .34rem .55rem;
+  min-inline-size: 0;
+}
+
+.calendar-pair > label {
+  display: grid;
+  align-content: start;
+  gap: .22rem;
+  min-inline-size: 0;
+}
+
+.calendar-pair-title {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .08rem .35rem;
+}
+
+.calendar-pair-kind {
+  color: var(--muted);
+  font-size: .76rem;
+  font-weight: 500;
+}
+
+.calendar-pair > label > input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-inline: .45rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar-pair-alternate input[aria-invalid="true"] { border-color: var(--danger); }
+
+.calendar-pair-feedback {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: .77rem;
+  font-weight: 500;
+}
+
+.calendar-pair-error { color: var(--danger); }

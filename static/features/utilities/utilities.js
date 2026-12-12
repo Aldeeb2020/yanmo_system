@@ -1,3 +1,5 @@
+import { formatHijriMonthRange } from '/calendars.js';
+
 const apiRoot = '/api/utilities';
 const utilityTypes = {
   water: { name: 'المياه', symbol: 'droplet' },
@@ -18,6 +20,7 @@ const pageSize = 20;
 
 const currentMonth = () => localDay.format().slice(0, 7);
 const displayMonth = (value) => monthLabel.format(new Date(`${value}-01T00:00:00Z`));
+const monthCaption = (value) => [displayMonth(value), formatHijriMonthRange(value)].filter(Boolean).join(' · ');
 const amountText = (halalas) => currency.format(halalas / 100);
 const countText = (value) => counts.format(value ?? 0);
 const serviceChoices = Object.entries(utilityTypes).map(([key, value]) => [key, value.name]);
@@ -46,18 +49,7 @@ function choice(context, entries, selected) {
 }
 
 function facilitiesChoices(facilities) {
-  return facilities.map(({ id, name, company_name }) => [id, [name, company_name].filter(Boolean).join(' · ')]);
-}
-
-function symbol(context, service, amount = 19) {
-  if (!Object.hasOwn(utilityTypes, service)) return context.icon('building', amount);
-  // These are the same stroke size and viewBox used by the application's icons.
-  const paths = {
-    droplet: '<path d="M12 2.8c3 4.2 6.5 8.2 6.5 12a6.5 6.5 0 0 1-13 0c0-3.8 3.5-7.8 6.5-12Z"/><path d="M8.6 15a3.7 3.7 0 0 0 3.7 3.7"/>',
-    bolt: '<path d="m13 2.8-8 11h6l-1 7.4 9-11h-7l1-7.4Z"/>',
-    wifi: '<path d="M3 8.8a15 15 0 0 1 18 0M6.2 12a10 10 0 0 1 11.6 0m-8.5 3.1a4.9 4.9 0 0 1 5.4 0"/><circle cx="12" cy="18.7" r=".8"/>',
-  };
-  return `<svg width="${amount}" height="${amount}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[utilityTypes[service].symbol]}</svg>`;
+  return facilities.map(({ id, name, owner_name }) => [id, [name, owner_name].filter(Boolean).join(' · ')]);
 }
 
 function typeName(service) {
@@ -66,7 +58,8 @@ function typeName(service) {
 
 function utilityBadge(context, service) {
   const key = Object.hasOwn(utilityTypes, service) ? service : 'other';
-  return `<span class="utils-type utils-type-${key}">${symbol(context, key, 16)}${typeName(key)}</span>`;
+  const symbol = utilityTypes[key]?.symbol ?? 'building';
+  return `<span class="utils-type utils-type-${key}">${context.icon(symbol, 16)}${typeName(key)}</span>`;
 }
 
 function button(context, label, icon, action, style = 'secondary') {
@@ -92,18 +85,19 @@ function empty(context, title, description, action = '') {
 }
 
 function utilityHeader(context, view) {
-  const editable = context.can('utilities:edit');
-  return `<header class="utils-hero">
-    <div class="utils-hero-copy"><h1>فواتير المرافق</h1><p>تابع عدادات المياه والكهرباء وخدمات الإنترنت للمنشآت المسجّلة.</p>
-      ${editable ? button(context, view === 'monthly' ? 'إضافة رقم حساب' : 'إضافة عداد وحساب', 'plus', view === 'monthly' ? 'account-choice' : 'add-service', 'primary') : ''}
-    </div>
-    <div class="utils-hero-art" aria-hidden="true">
-      <span class="utils-art-line"></span>
-      ${Object.keys(utilityTypes).map((type) => `<span class="utils-art-symbol">${symbol(context, type, 23)}</span>`).join('')}
-    </div>
-  </header>
-  <nav class="utils-tabs" aria-label="أقسام متابعة الفواتير">${tabs.map(([key, label, icon]) =>
-    `<a href="#utilities${key ? `/${key}` : ''}"${view === key ? ' aria-current="page"' : ''}>${context.icon(icon, 18)}${label}</a>`).join('')}</nav>`;
+  const action = context.can('utilities:edit') ? (view === 'monthly'
+    ? button(context, 'إضافة رقم حساب', 'plus', 'account-choice', 'primary')
+    : button(context, 'إضافة عداد وحساب', 'plus', 'add-service', 'primary')) : '';
+  return `<div>
+    ${context.featureHeading(
+      'الفواتير والعدادات',
+      'تابع عدادات المياه والكهرباء وخدمات الإنترنت للمنشآت المسجّلة.',
+      action,
+      Object.values(utilityTypes).map(({ symbol }) => symbol),
+    )}
+    <nav class="utils-tabs" aria-label="أقسام متابعة الفواتير">${tabs.map(([key, label, icon]) =>
+      `<a href="#utilities${key ? `/${key}` : ''}"${view === key ? ' aria-current="page"' : ''}>${context.icon(icon, 18)}${label}</a>`).join('')}</nav>
+  </div>`;
 }
 
 function preparePage(context, view, content) {
@@ -128,11 +122,11 @@ function serviceLine(context, service) {
 function groupServices(context, items) {
   const registry = Map.groupBy(items, (service) => service.asset_id);
   return [...registry.values()].map((group) => {
-    const { asset_name: facility, company_name: company } = group[0];
+    const { asset_name: facility, owner_name: owner } = group[0];
     return `<section class="utils-facility">
       <header><span class="utils-facility-icon">${context.icon('building', 20)}</span>
         <div><h3><bdi>${context.escape(facility)}</bdi></h3>
-        ${company ? `<p><bdi>${context.escape(company)}</bdi></p>` : ''}</div>
+        ${owner ? `<p><bdi>${context.escape(owner)}</bdi></p>` : ''}</div>
       </header>
       <div>${group.map((item) => serviceLine(context, item)).join('')}</div>
     </section>`;
@@ -273,9 +267,9 @@ function monthStats(context, summary, anticipated) {
 
 function monthlyTable(context, rows, month, drafts, editable) {
   const { escape, icon } = context;
-  return `<table class="utils-bill-table">
-    <thead><tr><th scope="col">المنشأة والخدمة</th><th scope="col">رقم العداد أو الخدمة</th><th scope="col">رقم الحساب</th><th scope="col">القيمة (ر.س)</th><th scope="col">الحالة والسجل</th></tr></thead>
-    <tbody>${rows.map((row) => {
+  return `<table class="utils-bill-table" role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">المنشأة والخدمة</th><th scope="col" role="columnheader">رقم العداد أو الخدمة</th><th scope="col" role="columnheader">رقم الحساب</th><th scope="col" role="columnheader">القيمة (ر.س)</th><th scope="col" role="columnheader">الحالة والسجل</th></tr></thead>
+    <tbody role="rowgroup">${rows.map((row) => {
       const draft = drafts.get(row.account_id);
       const account = row.account_number ? `<bdi>${escape(row.account_number)}</bdi>` : '<span class="utils-no-account">—</span>';
       const dates = [
@@ -288,12 +282,12 @@ function monthlyTable(context, rows, month, drafts, editable) {
         <span class="record-visually-hidden">${accessibleLabel}</span><input data-utils-amount="${escape(row.account_id)}" type="text" inputmode="decimal"
           autocomplete="off" spellcheck="false" maxlength="18" dir="ltr" placeholder="0.00" value="${escape(draft ? draft.raw : amountInput(row.amount_halalas))}"${draft?.valid === false ? ' aria-invalid="true"' : ''}>
       </label>` : (row.amount_halalas == null ? '<span class="utils-no-account">—</span>' : `<bdi>${amountText(row.amount_halalas)}</bdi>`);
-      return `<tr>
-        <td class="utils-bill-main"><span>${utilityBadge(context, row.service)}<strong><bdi>${escape(row.asset_name)}</bdi></strong></span></td>
-        <td class="utils-bill-meter" data-mobile-label="${row.service === 'internet' ? 'الخدمة' : 'العداد'}"><bdi>${escape(row.meter_number)}</bdi></td>
-        <td class="utils-bill-account" data-mobile-label="الحساب">${account}${dates ? `<small>${dates}</small>` : ''}</td>
-        <td class="utils-bill-amount" data-mobile-label="القيمة (ر.س)">${field}</td>
-        <td class="utils-bill-status">${billStatus(row)}<a class="utils-row-detail" href="${path}" title="فتح سجل الحساب" aria-label="فتح سجل ${escape(row.meter_number)}">${icon('chevronLeft', 17)}</a></td>
+      return `<tr role="row">
+        <td class="utils-bill-main" role="cell"><span>${utilityBadge(context, row.service)}<strong><bdi>${escape(row.asset_name)}</bdi></strong></span></td>
+        <td class="utils-bill-meter" role="cell"><span class="utils-cell-label" aria-hidden="true">${row.service === 'internet' ? 'رقم الخدمة' : 'رقم العداد'}</span><bdi>${escape(row.meter_number)}</bdi></td>
+        <td class="utils-bill-account" role="cell"><span class="utils-cell-label" aria-hidden="true">رقم الحساب</span>${account}${dates ? `<small>${dates}</small>` : ''}</td>
+        <td class="utils-bill-amount" role="cell"><span class="utils-cell-label" aria-hidden="true">القيمة (ر.س)</span>${field}</td>
+        <td class="utils-bill-status" role="cell">${billStatus(row)}<a class="utils-row-detail" href="${path}" title="فتح سجل الحساب" aria-label="فتح سجل ${escape(row.meter_number)}">${icon('chevronLeft', 17)}</a></td>
       </tr>`;
     }).join('')}</tbody>
   </table>`;
@@ -369,7 +363,7 @@ async function renderMonthly(context, state, facilities) {
     const active = new AbortController();
     request = active;
     report = null;
-    label.textContent = displayMonth(state.month);
+    label.textContent = monthCaption(state.month);
     downloads.innerHTML = reportLinks(context, 'bills', { month: state.month, ...filter }, { compact: true });
     results.setAttribute('aria-busy', 'true');
     results.innerHTML = loading('جارٍ تحميل الحسابات…');
@@ -457,27 +451,28 @@ function accountState(record, account, today) {
 
 function detailHeader(context, record, editable) {
   const { escape, icon } = context;
-  const facility = [record.asset_name, record.company_name].filter(Boolean).map((name) => `<bdi>${escape(name)}</bdi>`).join(' · ');
-  return `<header class="utils-detail-head">
-    <a class="utils-back" href="#utilities">${icon('chevronRight', 16)}العودة إلى سجل العدادات</a>
-    <div class="utils-detail-title">
-      <span class="utils-detail-emblem utils-type-${record.service}">${symbol(context, record.service, 27)}</span>
-      <div><div class="utils-detail-badges">${utilityBadge(context, record.service)}${record.archived ? '<span class="utils-status">مؤرشف</span>' : ''}</div>
-        <h1>${record.provider ? `<bdi>${escape(record.provider)}</bdi>` : typeName(record.service)}</h1><p>${facility}</p>
-      </div>
-      ${editable ? `<div class="utils-detail-actions">
-        ${record.archived ? button(context, 'إعادة تنشيط السجل', 'history', 'restore', 'primary') :
-          button(context, record.current_account_number ? 'تسجيل تغيير الحساب' : 'إضافة رقم حساب', 'plus', 'add-account', 'primary') +
-          button(context, 'تعديل بيانات الخدمة', 'pencil', 'edit-service')}
-      </div>` : ''}
+  const facility = [record.asset_name, record.owner_name].filter(Boolean).map((name) => `<bdi>${escape(name)}</bdi>`).join(' · ');
+  const title = record.provider ? `<bdi>${escape(record.provider)}</bdi>` : typeName(record.service);
+  const actions = editable ? `<div class="utils-detail-actions">
+    ${record.archived ? button(context, 'إعادة تنشيط السجل', 'history', 'restore', 'primary') :
+      button(context, record.current_account_number ? 'تسجيل تغيير الحساب' : 'إضافة رقم حساب', 'plus', 'add-account', 'primary') +
+      button(context, 'تعديل بيانات الخدمة', 'pencil', 'edit-service')}
+  </div>` : '';
+  return `<div>
+    <div class="utils-detail-nav">
+      <a class="utils-back" href="#utilities">${icon('chevronRight', 16)}العودة إلى سجل العدادات</a>
     </div>
-    <dl class="utils-number-cards">
-      <div><dt>${icon('building', 17)}${fixedNumberLabel(record.service)}</dt><dd><bdi>${escape(record.meter_number)}</bdi></dd></div>
-      <div><dt>${icon('link', 17)}رقم الحساب الحالي</dt><dd>${record.current_account_number ? `<bdi>${escape(record.current_account_number)}</bdi>` : 'بلا حساب حالي'}</dd></div>
-      ${record.current_account_start ? `<div><dt>${icon('calendar', 17)}بداية الحساب الحالي</dt><dd>${context.formatDate(record.current_account_start)}</dd></div>` : ''}
-    </dl>
-    ${record.notes ? `<p class="utils-notes" dir="auto">${escape(record.notes)}</p>` : ''}
-  </header>`;
+    ${context.pageHeading(title, facility, actions)}
+    <div class="panel utils-detail-facts">
+      <div class="utils-detail-badges">${utilityBadge(context, record.service)}${record.archived ? '<span class="utils-status">مؤرشف</span>' : ''}</div>
+      <dl class="utils-number-cards">
+        <div><dt>${icon('building', 17)}${fixedNumberLabel(record.service)}</dt><dd><bdi>${escape(record.meter_number)}</bdi></dd></div>
+        <div><dt>${icon('link', 17)}رقم الحساب الحالي</dt><dd>${record.current_account_number ? `<bdi>${escape(record.current_account_number)}</bdi>` : 'بلا حساب حالي'}</dd></div>
+        ${record.current_account_start ? `<div><dt>${icon('calendar', 17)}بداية الحساب الحالي</dt><dd>${context.formatDate(record.current_account_start)}</dd></div>` : ''}
+      </dl>
+      ${record.notes ? `<p class="utils-notes" dir="auto">${escape(record.notes)}</p>` : ''}
+    </div>
+  </div>`;
 }
 
 function accountBills(context, record, account, open) {
@@ -493,10 +488,14 @@ function accountBills(context, record, account, open) {
     </span></summary>
     <div class="utils-account-content">
       ${account.notes ? `<p class="utils-notes" dir="auto">${escape(account.notes)}</p>` : ''}
-      ${bills.length ? `<table class="utils-history-table">
-        <thead><tr><th scope="col">الشهر</th><th scope="col">القيمة (ر.س)</th><th scope="col">الحالة</th><th scope="col">الإدخال</th></tr></thead>
-        <tbody>${bills.map((bill) => `<tr><td>${displayMonth(bill.month)}</td><td><bdi>${amountText(bill.amount_halalas)}</bdi></td>
-          <td>${billStatus({ ...bill, account_id: account.id })}</td><td><a class="utils-text-link" href="#utilities/monthly" data-bill-month="${escape(bill.month)}">${context.icon('calendar', 14)}عرض الشهر</a></td></tr>`).join('')}</tbody>
+      ${bills.length ? `<table class="utils-history-table" role="table">
+        <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">الشهر</th><th scope="col" role="columnheader">القيمة (ر.س)</th><th scope="col" role="columnheader">الحالة</th><th scope="col" role="columnheader">الإدخال</th></tr></thead>
+        <tbody role="rowgroup">${bills.map((bill) => `<tr role="row">
+          <td class="utils-history-month" role="cell"><span class="utils-cell-label" aria-hidden="true">الشهر</span>${monthCaption(bill.month)}</td>
+          <td role="cell"><span class="utils-cell-label" aria-hidden="true">القيمة (ر.س)</span><bdi>${amountText(bill.amount_halalas)}</bdi></td>
+          <td role="cell"><span class="utils-cell-label" aria-hidden="true">الحالة</span>${billStatus({ ...bill, account_id: account.id })}</td>
+          <td class="utils-history-action" role="cell"><a class="utils-text-link" href="#utilities/monthly" data-bill-month="${escape(bill.month)}">${context.icon('calendar', 14)}عرض الشهر</a></td>
+        </tr>`).join('')}</tbody>
       </table>` : '<p class="utils-no-bills">لا توجد فواتير مسجّلة لهذا الحساب.</p>'}
     </div>
   </details>`;
@@ -556,7 +555,7 @@ function statementGroups(context, data) {
   return `<div class="utils-facility-totals">
     <h3>إجمالي الفواتير حسب المنشأة</h3>
     <ul>${data.totals.by_facility.map((group) => `<li><div><strong><bdi>${context.escape(group.asset_name)}</bdi></strong>
-      <small><bdi>${context.escape(group.company_name)}</bdi></small></div>
+      <small><bdi>${context.escape(group.owner_name)}</bdi></small></div>
       <span class="utils-facility-recorded">مسجّلة ${countText(group.recorded)} · غير مدخلة ${countText(group.missing)}</span>
       <strong><bdi>${amountText(group.total_halalas)}</bdi> <small>ر.س</small></strong></li>`).join('')}</ul>
   </div>`;
@@ -592,7 +591,7 @@ async function renderStatements(context, state, facilities) {
     results.innerHTML = loading('جارٍ إعداد ملخص الفواتير…');
     try {
       const data = await context.api(`${apiRoot}/monthly?${getParams({ month: state.month, ...filter })}`, { signal: active.signal });
-      if (root.isConnected && !active.signal.aborted) results.innerHTML = `<div class="utils-statement-caption">${icon('calendar', 17)}${displayMonth(state.month)}</div>` +
+      if (root.isConnected && !active.signal.aborted) results.innerHTML = `<div class="utils-statement-caption">${icon('calendar', 17)}<span>${monthCaption(state.month)}</span></div>` +
         monthStats(context, data.summary) + statementGroups(context, data);
     } catch (error) {
       if (root.isConnected && !active.signal.aborted) results.innerHTML = empty(context, 'تعذّر تحميل ملخص الشهر', escape(error.message), button(context, 'إعادة المحاولة', 'history', 'retry-report'));

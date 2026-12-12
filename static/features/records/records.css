@@ -124,7 +124,7 @@ a.record-relation:hover { color: var(--brand); background: #fcf8f8; }
 @media (max-width: 400px) {
   .record-form-grid { grid-template-columns: minmax(0, 1fr); }
   .record-filter { flex-basis: 43%; }
-  .record-sort { display: none; }
+  .records-toolbar { flex-wrap: wrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {

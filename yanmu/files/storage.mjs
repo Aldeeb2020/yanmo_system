@@ -215,14 +215,24 @@ export class FileStorage {
   }
 
   assetFolder(id) {
-    const asset = this.db.prepare(`SELECT a.name, a.company_id, c.name AS company_name
-      FROM assets a JOIN owners c ON c.id = a.company_id WHERE a.id = ?`).get(id);
+    const legacy = this.store.assetOwnerSchema() < 30;
+    const asset = legacy ? this.db.prepare(`SELECT a.name, a.company_id AS owner_id, c.name AS owner_name, 'company' AS group_type
+      FROM assets a LEFT JOIN owners c ON c.id = a.company_id WHERE a.id = ?`).get(id) :
+      this.db.prepare(`SELECT a.name, coalesce(a.owner_company_id, a.owner_person_id) AS owner_id,
+        coalesce(c.name, p.name, a.owner_name) AS owner_name, a.owner_type AS group_type
+        FROM assets a LEFT JOIN owners c ON c.id = a.owner_company_id
+        LEFT JOIN people p ON p.id = a.owner_person_id WHERE a.id = ?`).get(id);
     if (!asset) throw new DomainError('الأصل العقاري غير موجود.', 404);
-    return `${sections.assets}/${folderName(asset.company_name, asset.company_id, 'شركة')}/${folderName(asset.name, id, 'عقار')}`;
+    const group = asset.owner_id ? folderName(asset.owner_name, asset.owner_id, asset.group_type === 'company' ? 'شركة' : 'فرد') :
+      legacy ? 'بدون شركة إدارة' : 'أصول بأسماء محفوظة';
+    return `${sections.assets}/${group}/${folderName(asset.name, id, 'عقار')}`;
   }
 
-  syncCompanyAssets(companyId) {
-    for (const { id } of this.db.prepare('SELECT id FROM assets WHERE company_id = ?').iterate(companyId)) {
+  syncOwnedAssets(kind, ownerId) {
+    const legacy = this.store.assetOwnerSchema() < 30;
+    if (legacy && kind === 'people') return;
+    const ownerColumn = legacy ? 'company_id' : kind === 'owners' ? 'owner_company_id' : 'owner_person_id';
+    for (const { id } of this.db.prepare(`SELECT id FROM assets WHERE ${ownerColumn} = ?`).iterate(ownerId)) {
       this.ensureRecord('assets', id);
     }
   }

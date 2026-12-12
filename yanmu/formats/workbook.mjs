@@ -294,29 +294,37 @@ function columnName(index) {
   return name;
 }
 
+const columnFormatStyles = new Map([['datetime', 4], ['text', 5]]);
 const styles = `<styleSheet xmlns="${main}">
-  <numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>
+  <numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.00"/><numFmt numFmtId="165" formatCode="dd/mm/yyyy hh:mm:ss"/></numFmts>
   <fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Arial"/></font></fonts>
   <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF176651"/><bgColor indexed="64"/></patternFill></fill></fills>
   <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+  <cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
     <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
-    <xf numFmtId="164" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1"/></cellXfs>
+    <xf numFmtId="164" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyNumberFormat="1"/>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+    <xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 function sheetXml({ columns, rows, total, filter = true }) {
   const lastColumn = columnName(columns.length - 1);
-  const widths = columns.map(({ label, width }, index) => `<col min="${index + 1}" max="${index + 1}" width="${width ?? Math.max(15, label.length + 5)}" customWidth="1"/>`).join('');
-  const table = [columns.map(({ label }) => label), ...rows, ...(total ? [total] : [])];
+  const widths = columns.map((column, index) => {
+    const { label, width, format } = column ?? {};
+    const style = columnFormatStyles.get(format);
+    return `<col min="${index + 1}" max="${index + 1}" width="${width ?? Math.max(15, (label?.length ?? 0) + 5)}" customWidth="1"${style ? ` style="${style}"` : ''}/>`;
+  }).join('');
+  const table = [columns.map((column) => column?.label), ...rows, ...(total ? [total] : [])];
   const sheetRows = table.map((row, rowIndex) => {
     const emphatic = rowIndex === 0 || (total && rowIndex === table.length - 1);
     const cells = row.map((value, index) => {
       if (value == null || value === '') return '';
       const coordinate = `${columnName(index)}${rowIndex + 1}`;
-      const style = emphatic ? (columns[index].money && rowIndex ? 3 : 1) : (columns[index].money ? 2 : 0);
-      if (typeof value === 'number') return `<c r="${coordinate}" s="${style}"><v>${value}</v></c>`;
+      const { money, format } = columns[index] ?? {};
+      const style = emphatic ? (money && rowIndex ? 3 : 1) : (money ? 2 : columnFormatStyles.get(format) ?? 0);
+      if (typeof value === 'number' && format !== 'text') return `<c r="${coordinate}" s="${style}"><v>${value}</v></c>`;
       return `<c r="${coordinate}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xml(value)}</t></is></c>`;
     }).join('');
     return `<row r="${rowIndex + 1}"${emphatic ? ' ht="22" customHeight="1"' : ''}>${cells}</row>`;

@@ -100,7 +100,7 @@ test('trash restores attendance days, salary terms, and the full employee member
   const [person] = (await admin.request(base)).person_options;
   const month = '2026-10';
   await admin.add(`${base}/employees`, {
-    person_id: person.id, employee_code: 'TRASH-01', effective_month: month, monthly_salary: 3000,
+    person_id: person.id, employee_code: 'TRASH-01', fingerprint_code: 'DEVICE-010', effective_month: month, monthly_salary: 3000,
     scheduled_in: '08:00', scheduled_out: '16:00',
   });
   const employee = `${base}/employees/${person.id}`;
@@ -127,6 +127,7 @@ test('trash restores attendance days, salary terms, and the full employee member
   const result = await list();
   assert.deepEqual(result.days, original.days);
   assert.deepEqual(result.employees[0], original.employees[0]);
+  assert.equal(result.employees[0].fingerprint_code, 'DEVICE-010');
 });
 
 test('trash restores deleted accounts without restoring old sessions or exposing credentials', async (t) => {

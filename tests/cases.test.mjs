@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { Store } from '../yanmu/db/store.mjs';
 import { fileRootFor } from '../yanmu/files/snapshot.mjs';
 import { Client, dateAfter, fixtures, runCli } from './helpers.mjs';
 
@@ -122,11 +123,139 @@ test('case permissions protect records and attachments from unauthorized account
   const global = await viewer.request('search?' + new URLSearchParams({ q: transaction.title }));
   assert.equal(global.total, 0);
 
-  await admin.add('users', { login: 'case-reader', name: 'قارئ المعاملات', password: 'case-reader-2026', permissions: ['cases:view'] });
+  const account = await admin.add('users', { login: 'case-reader', name: 'قارئ المعاملات', password: 'case-reader-2026', permissions: ['cases:view'] });
   const reader = new Client(origin);
   await reader.login('case-reader', 'case-reader-2026');
+  await reader.request(path, { status: 404 });
+  await reader.request(downloadPath, { status: 404 });
+  await admin.request(`${path}/assignment`, { method: 'PATCH', body: { user_id: account.id } });
   assert.equal((await reader.request(path)).id, transaction.id);
   assert.equal((await reader.fetch(downloadPath)).status, 200);
   await reader.request(stagePath, { method: 'PATCH', status: 403, body: { status: 'completed' } });
   await reader.request(`${stagePath}/files`, { method: 'POST', status: 403, body: { title: 'ملف إضافي', file: sample } });
+});
+
+test('only the assigned account and administrators can see a transaction and its files', async (t) => {
+  const { admin, origin } = await fixtures(t);
+  async function createEditor(login, name) {
+    const password = 'case-editor-password';
+    const account = await admin.add('users', { login, name, password, permissions: ['cases:view', 'cases:edit'] });
+    const client = new Client(origin);
+    await client.login(login, password);
+    return { account, client };
+  }
+  const author = await createEditor('case-author', 'منشئ المعاملة');
+  const receiver = await createEditor('case-receiver', 'الموظف المستلم');
+  const transaction = await author.client.add('cases', { title: 'معاملة الموافقة الخاصة', status: 'awaiting_management_approval' });
+  const other = await receiver.client.add('cases', { title: 'معاملة أخرى' });
+  const path = `cases/${transaction.id}`;
+  assert.equal(transaction.creator_user_id, author.account.id);
+  assert.equal(transaction.assignee_user_id, author.account.id);
+  const staged = await author.client.add(`${path}/stages`, { title: 'مراجعة موافقة الإدارة' });
+  const stage = staged.stages[0];
+  const stagePath = `${path}/stages/${stage.id}`;
+  const attached = await author.client.add(`${stagePath}/files`, { title: 'مرفق الموافقة', file: sample });
+  const filePath = `${stagePath}/files/${attached.stages[0].files[0].id}`;
+  const resultsFor = (client, query) => client.request('search?' + new URLSearchParams(query));
+  const filenameQuery = { section: 'cases', field: 'filename', q: sample.name };
+
+  const originalList = await author.client.request('cases');
+  assert.equal(originalList.summary.total, 1);
+  assert.deepEqual(originalList.cases.map(({ id }) => id), [transaction.id]);
+  assert.deepEqual((await receiver.client.request('cases')).cases.map(({ id }) => id), [other.id]);
+  assert.equal((await receiver.client.request('cases')).summary.total, 1);
+  assert.equal((await admin.request('cases')).summary.total, 2);
+  await receiver.client.request(path, { status: 404 });
+  await receiver.client.request(`${filePath}/preview`, { status: 404 });
+  await receiver.client.request(stagePath, { method: 'PATCH', body: { status: 'completed' }, status: 404 });
+  await author.client.request(`${path}/assignment`, { method: 'PATCH', body: { user_id: receiver.account.id }, status: 403 });
+  await receiver.client.request(`cases?creator_id=${author.account.id}`, { status: 403 });
+  assert.deepEqual((await receiver.client.request('cases/options')).creators, []);
+  assert.deepEqual((await receiver.client.request('cases/options')).assignees, []);
+  const adminOptions = await admin.request('cases/options');
+  assert(adminOptions.creators.some(({ id }) => id === author.account.id));
+  assert(adminOptions.assignees.some(({ id }) => id === receiver.account.id));
+  assert(!adminOptions.assignees.some(({ login }) => login === 'viewer'));
+  assert.equal((await resultsFor(author.client, filenameQuery)).total, 1);
+  assert.equal((await resultsFor(receiver.client, filenameQuery)).total, 0);
+  assert.equal((await resultsFor(receiver.client, { q: transaction.title })).total, 0);
+
+  await admin.request(`${path}/assignment`, { method: 'PATCH', body: { user_id: 'missing-account' }, status: 400 });
+  const moved = await admin.request(`${path}/assignment`, { method: 'PATCH', body: { user_id: receiver.account.id } });
+  assert.equal(moved.creator_user_id, author.account.id);
+  assert.equal(moved.creator_name, author.account.name);
+  assert.equal(moved.assignee_user_id, receiver.account.id);
+  assert.equal(moved.assignee_name, receiver.account.name);
+  assert.equal(moved.status, 'awaiting_management_approval');
+  assert.equal(moved.stages[0].id, stage.id);
+  assert(moved.history.some(({ event, details }) => event === 'case_transferred' && details.to_id === receiver.account.id));
+
+  const creatorFilter = await admin.request('cases?' + new URLSearchParams({ creator_id: author.account.id }));
+  assert.deepEqual(creatorFilter.cases.map(({ id }) => id), [transaction.id]);
+  assert.equal((await author.client.request('cases')).summary.total, 0);
+  await author.client.request(path, { status: 404 });
+  await author.client.request(`${filePath}/download`, { status: 404 });
+  assert.equal((await resultsFor(author.client, filenameQuery)).total, 0);
+  assert.equal((await resultsFor(receiver.client, filenameQuery)).total, 1);
+  assert.equal((await resultsFor(admin, filenameQuery)).total, 1);
+  const download = await receiver.client.fetch(`${filePath}/download`);
+  assert.equal(download.status, 200);
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
+  const edited = await receiver.client.request(stagePath, { method: 'PATCH', body: { status: 'completed' } });
+  assert.equal(edited.status, 'awaiting_management_approval');
+});
+
+test('case status options match the workflow order and selection survives archive and reopen', async (t) => {
+  const { admin } = await fixtures(t);
+  const { statuses } = await admin.request('cases/options');
+  assert.deepEqual(statuses.map(([, label]) => label), [
+    'بانتظار البدء', 'تجهيز الملفات والمستندات من الموظف', 'بانتظار موافقة الإدارة', 'تمت موافقة الإدارة',
+    'قيد التنفيذ', 'تحت الإجراء الحكومي', 'بانتظار التحويل أو السداد', 'تم التحويل أو السداد',
+    'بانتظار زيارة الجهة المختصة', 'بانتظار رد الجهة المختصة', 'بانتظار استكمال المتطلبات', 'تمت المعاملة',
+    'مكتملة', 'تم إيقافها من الإدارة', 'معلقة مؤقتاً', 'بانتظار توجيه الإدارة',
+    'بانتظار موافقة جهة خارجية', 'تعذر إكمال المعاملة', 'مرفوضة من الجهة المختصة', 'ملغاة',
+    'تمت مراجعة المعاملة', 'بحاجة إلى تعديل', 'تم إعادة المعاملة للموظف', 'تم رفع الطلب للجهة المختصة',
+    'بانتظار إصدار الموافقة', 'تم إصدار الموافقة', 'بانتظار إصدار الفاتورة', 'بانتظار استلام المستندات',
+  ]);
+  const created = await admin.add('cases', { title: 'متابعة الفاتورة الرسمية', status: 'awaiting_invoice' });
+  const path = `cases/${created.id}`;
+  assert.equal(created.status, 'awaiting_invoice');
+  await admin.request(path, { method: 'PATCH', status: 400, body: { status: 'invalid' } });
+  const completed = await admin.request(path, { method: 'PATCH', body: { status: 'completed' } });
+  assert.equal(completed.status, 'completed');
+  assert(completed.history.some(({ event, details }) => event === 'case_status_changed' && details.to === 'completed'));
+  const archived = await admin.request(path, { method: 'PATCH', body: { archived: true } });
+  assert.equal(archived.status, 'archived');
+  assert.equal(archived.workflow_status, 'completed');
+  const reopened = await admin.request(path, { method: 'PATCH', body: { archived: false } });
+  assert.equal(reopened.status, 'completed');
+  const { cases } = await admin.request('cases?status=completed');
+  assert.deepEqual(cases.map(({ id }) => id), [created.id]);
+});
+
+test('legacy transactions only receive an account when the original creator can be matched', (t) => {
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  store.migrate(21);
+  const { db } = store;
+  const addUser = db.prepare("INSERT INTO users (id, login, name, password_hash, permissions) VALUES (?, ?, ?, '', '[]')");
+  addUser.run('original-id', 'original', 'المنشئ الأصلي');
+  addUser.run('reused-id', 'reused', 'حساب أنشئ لاحقًا');
+  const creation = db.prepare("INSERT INTO account_events (event_type, record_id, actor, changed_fields, occurred_at) VALUES ('create', ?, 'admin', '[\"login\"]', ?)");
+  creation.run('original-id', '2026-09-01T00:00:00.000Z');
+  creation.run('reused-id', '2026-11-01T00:00:00.000Z');
+  const createdAt = '2026-10-01T00:00:00.000Z';
+  const addCase = db.prepare('INSERT INTO cases (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)');
+  const addEvent = db.prepare("INSERT INTO case_events (case_id, event, actor, occurred_at, details) VALUES (?, 'case_created', ?, ?, '{}')");
+  for (const login of ['original', 'reused', 'missing']) {
+    addCase.run(login, login, createdAt, createdAt);
+    addEvent.run(login, login, createdAt);
+  }
+  store.migrate();
+  const get = db.prepare('SELECT creator_user_id, assignee_user_id FROM cases WHERE id = ?');
+  for (const [id, account] of [['original', 'original-id'], ['reused', null], ['missing', null]]) {
+    assert.equal(get.get(id).creator_user_id, account);
+    assert.equal(get.get(id).assignee_user_id, account);
+  }
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 });

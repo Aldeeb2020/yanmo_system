@@ -7,6 +7,12 @@ export async function routeAssets(req, res, path, url, assets, permissions, refr
   if (path === '/api/assets/companies' && method === 'GET') {
     return json(res, 200, assets.companies(permissions));
   }
+  if (path === '/api/assets/owner-options' && method === 'GET') {
+    return json(res, 200, assets.ownerOptions(permissions));
+  }
+  if (path === '/api/assets/owner-filters' && method === 'GET') {
+    return json(res, 200, assets.ownerFilters(permissions));
+  }
   const route = /^\/api\/assets(?:\/([a-zA-Z0-9-]{1,64}))?(?:\/(documents)(?:\/([a-zA-Z0-9-]{1,64})(\/(?:download|attachment))?)?)?$/.exec(path);
   if (!route) throw new DomainError('المسار غير موجود.', 404);
   const [, id, documents, documentId, action] = route;

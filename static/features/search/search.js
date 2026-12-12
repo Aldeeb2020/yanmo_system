@@ -16,6 +16,34 @@ const expiryStatuses = [
   ['valid', 'ساري'], ['soon', 'ينتهي قريبًا'], ['today', 'ينتهي اليوم'], ['expired', 'منتهي'], ['missing', 'دون موعد مسجّل'],
 ];
 
+const workflowStatusOptions = {
+  path: '/api/cases/options',
+  loading: 'جارٍ تحميل الحالات…',
+  failure: 'تعذّر تحميل الحالات',
+  values: ({ statuses }) => [['', 'كل الحالات'], ...statuses, ['archived', 'مؤرشفة']],
+};
+
+const assetOwnerFields = { company: 'owner_company_id', person: 'owner_person_id' };
+
+function assetOwnerOptions(group, all) {
+  return {
+    path: '/api/assets/owner-filters',
+    loading: 'جارٍ تحميل المالكين…',
+    failure: 'تعذّر تحميل المالكين',
+    values: (options) => [['', all], ...options[group].map(({ id, name }) => [id, name])],
+  };
+}
+
+function filterOptions(source) {
+  if (typeof source === 'string') return {
+    path: source,
+    loading: 'جارٍ تحميل الشركات…',
+    failure: 'تعذّر تحميل الشركات',
+    values: (companies) => [['', 'كل الشركات'], ...companies.map(({ id, name }) => [id, name])],
+  };
+  return Array.isArray(source) ? null : source;
+}
+
 const sections = {
   all: { label: 'كل الأقسام', icon: 'grid', placeholder: 'اسم سجل أو مستند، رقم مرجعي، أو رقم لوحة' },
   cases: {
@@ -26,10 +54,7 @@ const sections = {
       ['assignee', 'المسؤول عن المرحلة'], ['filename', 'اسم مرفق المرحلة'],
     ],
     filters: [
-      ['status', 'حالة المعاملة', [
-        ['pending', 'بانتظار البدء'], ['in_progress', 'جارية'], ['blocked', 'متوقفة'],
-        ['completed', 'مكتملة'], ['archived', 'مؤرشفة'],
-      ]],
+      ['status', 'حالة المعاملة', workflowStatusOptions],
       ['priority', 'الأولوية', [['urgent', 'عاجلة'], ['high', 'عالية'], ['normal', 'عادية'], ['low', 'منخفضة']]],
       ['company_id', 'الشركة', '/api/cases/companies'],
     ],
@@ -48,13 +73,15 @@ const sections = {
     fields: [['name', 'اسم الشركة'], ['cr_number', 'رقم السجل التجاري'], ['unified_number', 'الرقم الموحد'], ['city', 'المدينة'], ['activity', 'النشاط']],
   },
   assets: {
-    label: 'العقارات', icon: 'property', permissions: ['assets:view'], placeholder: 'اسم العقار، المدينة، أو رقم الصك',
+    label: 'العقارات', icon: 'property', permissions: ['assets:view'], placeholder: 'اسم العقار، المالك، المدينة، أو رقم الصك',
     fields: [
-      ['name', 'اسم العقار'], ['company', 'شركة الإدارة'], ['owner', 'اسم المالك'], ['location', 'الموقع'],
+      ['name', 'اسم العقار'], ['owner', 'اسم المالك'], ['location', 'الموقع'],
       ['deed_number', 'رقم الصك'], ['registry_number', 'رقم التسجيل العيني'], ['parcel_number', 'رقم القطعة'], ['plan_number', 'رقم المخطط'],
     ],
     filters: [
-      ['company_id', 'شركة الإدارة', '/api/assets/companies'],
+      ['owner_type', 'نوع المالك', [['company', 'شركة'], ['person', 'فرد']]],
+      [assetOwnerFields.company, 'الشركة المالكة', assetOwnerOptions('companies', 'كل الشركات المالكة')],
+      [assetOwnerFields.person, 'الفرد المالك', assetOwnerOptions('people', 'كل الأفراد المالكين')],
       ['property_type', 'نوع العقار', [['land', 'أرض'], ['building', 'مبنى'], ['unit', 'وحدة']]],
       ['state', 'الحالة', [['active', 'نشط'], ['sold', 'مباع'], ['archived', 'مؤرشف']]],
     ],
@@ -74,7 +101,7 @@ const sections = {
   people: {
     label: 'الأفراد', icon: 'users', permissions: ['people:view'], placeholder: 'اسم الفرد، الجوال، أو البريد الإلكتروني',
     fields: [['name', 'اسم الفرد'], ['mobile', 'الجوال'], ['email', 'البريد الإلكتروني'], ['doc_number', 'رقم الهوية أو الإقامة', ['sensitive:view']]],
-    filters: [['type', 'نوع الفرد', [['saudi', 'سعودي'], ['expat', 'غير سعودي']]], ['residency_status', 'حالة الإقامة', expiryStatuses]],
+    filters: [['type', 'نوع الفرد', [['saudi', 'سعودي'], ['expat', 'غير سعودي']]], ['identity_status', 'حالة الهوية أو الإقامة', expiryStatuses]],
   },
   documents: {
     label: 'المستندات', icon: 'file', placeholder: 'اسم المستند، الرقم المرجعي، أو اسم المرفق',
@@ -157,28 +184,28 @@ export function renderSearch(context) {
   const state = searchState(context, available);
   const canSearch = available.length > 1;
 
-  root.innerHTML = `<div class="workspace-search">
-    <section class="workspace-search-hero" aria-labelledby="workspace-search-title">
-      <div class="workspace-search-intro"><span class="workspace-search-emblem">${icon('search', 29)}</span>
-        <h1 id="workspace-search-title">البحث في النظام</h1>
-        <p>${canSearch ? 'ابحث في كل الأقسام أو اختر قسمًا للبحث في بياناته.' : 'الأقسام المتاحة للبحث تعتمد على صلاحيات حسابك.'}</p></div>
-      ${canSearch ? `<form class="workspace-search-form" role="search" aria-label="البحث في النظام">
-        <div class="workspace-search-bar"><label for="workspace-search-query">${icon('search', 22)}<span class="record-visually-hidden">عبارة البحث</span></label>
-          <input type="search" id="workspace-search-query" name="q" dir="auto" autocomplete="off" maxlength="160" value="${escape(state.query)}">
-          <button type="button" class="workspace-search-clear icon-button" data-clear aria-label="مسح عبارة البحث" ${state.query ? '' : 'hidden'}>${icon('close', 18)}</button>
-          <button type="submit" class="button primary workspace-search-submit">بحث</button></div>
-        <div class="workspace-search-scopes" role="group" aria-label="اختيار قسم البحث">
-          ${available.map((scope) => `<button type="button" data-scope="${scope}" aria-pressed="${scope === state.section}">${icon(sections[scope].icon, 17)}${sections[scope].label}</button>`).join('')}
-        </div>
-        <div class="workspace-search-filter-area" data-filter-area hidden>
-          <div class="workspace-search-filter-heading"><span>${icon('filter', 19)}خيارات البحث</span><button type="button" class="record-text-button" data-reset hidden>مسح الفلاتر</button></div>
-          <div class="workspace-search-filters" data-filters></div>
-        </div>
-      </form>` : ''}
-    </section>
+  root.innerHTML = `<section class="workspace-search" aria-labelledby="workspace-search-title">
+    ${context.featureHeading(
+      'البحث في النظام',
+      canSearch ? 'ابحث في كل الأقسام أو اختر قسمًا للبحث في بياناته.' : 'الأقسام المتاحة للبحث تعتمد على صلاحيات حسابك.',
+      '', ['file', 'search', 'filter'], { id: 'workspace-search-title' },
+    )}
+    ${canSearch ? `<form class="panel workspace-search-form" role="search" aria-label="البحث">
+      <div class="workspace-search-bar"><label for="workspace-search-query">${icon('search', 22)}<span class="record-visually-hidden">عبارة البحث</span></label>
+        <input type="search" id="workspace-search-query" name="q" dir="auto" autocomplete="off" maxlength="160" value="${escape(state.query)}">
+        <button type="button" class="workspace-search-clear icon-button" data-clear aria-label="مسح عبارة البحث" ${state.query ? '' : 'hidden'}>${icon('close', 18)}</button>
+        <button type="submit" class="button primary workspace-search-submit">بحث</button></div>
+      <div class="workspace-search-scopes" role="group" aria-label="اختيار قسم البحث">
+        ${available.map((scope) => `<button type="button" data-scope="${scope}" aria-pressed="${scope === state.section}">${icon(sections[scope].icon, 17)}${sections[scope].label}</button>`).join('')}
+      </div>
+      <div class="workspace-search-filter-area" data-filter-area hidden>
+        <div class="workspace-search-filter-heading"><span>${icon('filter', 19)}خيارات البحث</span><button type="button" class="record-text-button" data-reset hidden>مسح الفلاتر</button></div>
+        <div class="workspace-search-filters" data-filters></div>
+      </div>
+    </form>` : ''}
     <div class="workspace-search-results" data-search-results>${canSearch ? '' : emptySearch(context, 'البحث مقيّد', 'لا توجد أقسام متاحة للبحث لحسابك.', 'shield')}</div>
     <p class="record-visually-hidden" role="status" data-search-announcement></p>
-  </div>`;
+  </section>`;
   if (!canSearch) return;
 
   const form = root.querySelector('form');
@@ -189,9 +216,21 @@ export function renderSearch(context) {
   const filters = form.querySelector('[data-filters]');
   const announcement = root.querySelector('[data-search-announcement]');
   const results = root.querySelector('[data-search-results]');
-  const companyChoices = new Map();
+  const remoteOptions = new Map();
   let timer;
   let request;
+
+  function syncAssetOwnerFilters(selected) {
+    for (const [type, key] of Object.entries(assetOwnerFields)) {
+      const control = form.elements[key];
+      const visible = selected.owner_type === type;
+      control.closest('label').hidden = !visible;
+      if (!visible) {
+        delete selected[key];
+        control.value = '';
+      }
+    }
+  }
 
   function activateScope() {
     const scope = state.section;
@@ -201,36 +240,38 @@ export function renderSearch(context) {
 
     filterArea.hidden = !section.fields;
     const selected = state.filters[scope] || {};
-    reset.hidden = !Object.values(selected).some(Boolean);
     if (!section.fields) {
+      reset.hidden = true;
       filters.innerHTML = '';
       return;
     }
 
-    const controls = [['field', 'البحث حسب', section.fields], ...(section.filters || [])];
-    filters.innerHTML = controls.map(([key, label, choices]) => {
+    const controls = [['field', 'البحث حسب', section.fields], ...(section.filters || [])]
+      .map(([key, label, choices]) => ({ key, label, choices, remote: filterOptions(choices) }));
+    filters.innerHTML = controls.map(({ key, label, choices, remote }) => {
       const fallback = key === 'field' ? 'كل الحقول' : 'الكل';
-      const companies = typeof choices === 'string';
-      const values = companies ? [['', 'جارٍ تحميل الشركات…']] : [['', fallback], ...visibleChoices(context, choices)];
-      return `<label><span>${label}</span><select name="${key}"${companies ? ' disabled' : ''}>${optionsHTML(context, values, selected[key])}</select></label>`;
+      const values = remote ? [['', remote.loading]] : [['', fallback], ...visibleChoices(context, choices)];
+      return `<label><span>${label}</span><select name="${key}"${remote ? ' disabled' : ''}>${optionsHTML(context, values, selected[key])}</select></label>`;
     }).join('');
+    if (scope === 'assets') syncAssetOwnerFilters(selected);
+    reset.hidden = !Object.values(selected).some(Boolean);
 
-    for (const [key, , source] of controls) {
-      if (typeof source !== 'string') continue;
-      if (!companyChoices.has(source)) {
-        companyChoices.set(source, context.api(source).catch(() => {
-          companyChoices.delete(source);
+    for (const { key, remote } of controls) {
+      if (!remote) continue;
+      if (!remoteOptions.has(remote.path)) {
+        remoteOptions.set(remote.path, context.api(remote.path).catch(() => {
+          remoteOptions.delete(remote.path);
           return null;
         }));
       }
       const control = form.elements[key];
-      companyChoices.get(source).then((companies) => {
+      remoteOptions.get(remote.path).then((data) => {
         if (!control.isConnected) return;
-        if (!companies) {
-          control.options[0].textContent = 'تعذّر تحميل الشركات';
+        if (!data) {
+          control.options[0].textContent = remote.failure;
           return;
         }
-        control.innerHTML = optionsHTML(context, [['', 'كل الشركات'], ...companies.map(({ id, name }) => [id, name])], selected[key]);
+        control.innerHTML = optionsHTML(context, remote.values(data), selected[key]);
         control.disabled = false;
       });
     }
@@ -321,6 +362,7 @@ export function renderSearch(context) {
     const { name, value } = event.target;
     const current = state.filters[state.section] ||= {};
     current[name] = value;
+    if (state.section === 'assets' && name === 'owner_type') syncAssetOwnerFilters(current);
     reset.hidden = !Object.values(current).some(Boolean);
     state.offset = 0;
     runSearch();

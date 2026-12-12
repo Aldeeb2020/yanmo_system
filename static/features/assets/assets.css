@@ -52,7 +52,7 @@
 .asset-archived summary { cursor: pointer; width: fit-content; font-weight: 600; color: var(--brand); }
 .asset-archived[open] summary { margin-block-end: .6rem; }
 .asset-check-intro { margin-block: -.12rem .7rem; font-size: .92rem; }
-.asset-form-hint { display: block; margin-block-start: .26rem; color: var(--muted); }
+.asset-form-hint { display: block; margin-block-start: .26rem; color: var(--muted); overflow-wrap: anywhere; }
 .asset-current-file { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: .5rem; padding: .55rem; border-radius: 8px; background: var(--brand-wash); overflow-wrap: anywhere; }
 .asset-dialog input[type='file'] { min-width: 0; }
 
@@ -65,4 +65,5 @@
 
 @media (max-width: 420px) {
   .asset-panel-head .button { padding-inline: .5rem; gap: .3rem; }
+  .asset-dialog select { font-size: 1rem; }
 }

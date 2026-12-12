@@ -6,8 +6,11 @@ import {
   companyDocumentRoute, recordDocumentRoute, versionRoute,
   routeCompanyDocuments, routeDocumentVersions, routeRecordDocuments,
 } from './routes/documents.mjs';
+import { routePersonalBoard } from './routes/personal-board.mjs';
 import { recordRoute, routeOptions, routeRecords } from './routes/records.mjs';
+import { routeRentals } from './routes/rentals.mjs';
 import { routeReport } from './routes/reports.mjs';
+import { routeSettings } from './routes/settings.mjs';
 import { userRoute, routeUsers } from './routes/users.mjs';
 import { routeUtilities } from './routes/utilities.mjs';
 import { createLoginHandler, logout, sessionCookie } from './session.mjs';
@@ -16,7 +19,7 @@ import { json } from './transport.mjs';
 export function createApiHandler(services, { demo, secureCookie, origin }) {
   const {
     accounts, assets, attendance, auditFor, cases, companyDocuments, dashboardFor,
-    recordDocuments, search, store, trash, utilities, versions,
+    personalBoard, recordDocuments, rentals, search, settings, store, trash, utilities, versions,
   } = services;
   const login = createLoginHandler(accounts, { demo, secureCookie });
 
@@ -43,17 +46,24 @@ export function createApiHandler(services, { demo, secureCookie, origin }) {
     if (path === '/api/logout' && method === 'POST') return logout(res, accounts, token, secureCookie);
 
     const refreshUser = () => accounts.session(token).user;
+    if (path === '/api/settings') return routeSettings(req, res, settings, permissions, refreshUser);
     if (path === '/api/dashboard' && method === 'GET') {
       return json(res, 200, dashboardFor(permissions));
     }
     if (path === '/api/search' && method === 'GET') {
-      return json(res, 200, search.list(url.searchParams, permissions));
+      return json(res, 200, search.list(url.searchParams, permissions, user));
     }
     if (path === '/api/cases' || path.startsWith('/api/cases/')) {
-      return routeCases(req, res, path, url, cases, permissions, refreshUser);
+      return routeCases(req, res, path, url, cases, user, permissions, refreshUser);
+    }
+    if (path === '/api/personal-board' || path.startsWith('/api/personal-board/')) {
+      return routePersonalBoard(req, res, path, personalBoard, user, refreshUser);
     }
     if (path === '/api/utilities' || path.startsWith('/api/utilities/')) {
       return routeUtilities(req, res, path, url, utilities, permissions, refreshUser);
+    }
+    if (path === '/api/rentals' || path.startsWith('/api/rentals/')) {
+      return routeRentals(req, res, url, rentals, permissions, refreshUser);
     }
     if (path === '/api/audit' && method === 'GET') {
       return json(res, 200, auditFor(permissions));

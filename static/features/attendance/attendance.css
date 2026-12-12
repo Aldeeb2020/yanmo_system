@@ -4,8 +4,8 @@
   gap: 1rem;
   min-width: 0;
 }
-.attendance-page .page-heading { margin: 0; flex-wrap: wrap; }
 .attendance-page .record-back { margin-block-end: 0; width: fit-content; }
+.feature-heading + .attendance-empty { margin-block-start: 1rem; }
 .attendance-empty { padding: 1rem var(--attendance-padding, 1.35rem); color: var(--muted); }
 .attendance-empty label { display: grid; gap: .35rem; max-width: 28rem; color: var(--ink); }
 .attendance-toolbar {
@@ -193,9 +193,12 @@
   transform: rotate(45deg);
 }
 .attendance-company-summary[open] > summary::after { transform: rotate(225deg); }
-.attendance-page .page-heading, .attendance-person-heading { position: relative; }
+.attendance-person-heading { position: relative; }
 .attendance-menu { position: relative; }
-:is(.page-heading, .attendance-person-heading) .attendance-menu { position: static; }
+.attendance-person-heading .attendance-menu { position: static; }
+.attendance-page .feature-heading .record-heading-actions { justify-content: flex-start; }
+.attendance-page .feature-heading .attendance-menu-content { inset-inline: 0 auto; }
+.attendance-menu-content .button:focus-visible { outline-color: var(--brand); }
 .attendance-menu > summary { list-style: none; cursor: pointer; }
 .attendance-menu > summary::-webkit-details-marker { display: none; }
 .attendance-menu > summary:focus-visible { outline: 3px solid #ad7180; outline-offset: 3px; }
@@ -332,8 +335,10 @@ button.attendance-calendar-day:hover { border-color: var(--brand); }
   font-weight: 700;
 }
 .attendance-calendar-date small { color: var(--muted); font-size: .75rem; font-weight: 500; }
+.attendance-calendar-date .attendance-calendar-hijri { flex-basis: 100%; overflow-wrap: anywhere; }
 .attendance-calendar-date time { font-size: .95rem; font-variant-numeric: tabular-nums; }
 .attendance-calendar-date-range { flex-direction: column; align-items: flex-start; }
+.attendance-day-hijri { display: block; margin-block-start: .2rem; color: var(--muted); font-size: .85rem; font-weight: 500; }
 .attendance-calendar-times {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -36,9 +36,15 @@ test('the homepage and all interface assets load before login', async (t) => {
   assert(startup.has('/app.js'));
   assert(startup.has('/ui.js'));
   assert(startup.has('/records.js'));
+  assert(startup.has('/calendars.js'));
+  assert(startup.has('/calendar-fields.js'));
+  assert(startup.has('/attachment-limits.js'));
   assert(!startup.has('/search.js'), 'A missing search module must not prevent the login screen from opening.');
   assert(!startup.has('/cases.js'), 'The transaction tracker loads when its section opens.');
   assert(!startup.has('/utilities.js'), 'The utility tracker loads when its section opens.');
+  assert(!startup.has('/rentals.js'), 'Rent management loads when its section opens.');
+  assert(!startup.has('/personal-board.js'), 'The personal board loads when its section opens.');
+  assert(!startup.has('/settings.js'), 'System settings load when the administrator opens the section.');
 
   const config = await fetch(origin + '/api/config');
   assert.equal(config.status, 200);
@@ -51,11 +57,15 @@ test('the homepage and all interface assets load before login', async (t) => {
     'fonts/IBMPlexSansArabic-Regular.woff2': 'font/woff2', 'fonts/IBMPlexSansArabic-Medium.woff2': 'font/woff2',
     'fonts/IBMPlexSansArabic-SemiBold.woff2': 'font/woff2', 'fonts/IBMPlexSansArabic-Bold.woff2': 'font/woff2',
     'company-documents.js': 'text/javascript', 'styles.css': 'text/css', 'records.css': 'text/css',
-    'assets.css': 'text/css', 'company-documents.css': 'text/css', 'logo.png': 'image/png',
+    'assets.css': 'text/css', 'company-documents.css': 'text/css', 'logo.png': 'image/png', 'dashboard-logo.png': 'image/png',
     'attendance.js': 'text/javascript', 'attendance.css': 'text/css',
     'search.js': 'text/javascript', 'search.css': 'text/css',
     'cases.js': 'text/javascript', 'cases.css': 'text/css',
     'utilities.js': 'text/javascript', 'utilities.css': 'text/css',
+    'rentals.js': 'text/javascript', 'rentals.css': 'text/css',
+    'personal-board.js': 'text/javascript', 'personal-board.css': 'text/css',
+    'settings.js': 'text/javascript', 'settings.css': 'text/css',
+    'calendar-fields.css': 'text/css',
     'document-print.js': 'text/javascript', 'pdf-preview.js': 'text/javascript',
     'pdfjs/pdf.min.mjs': 'text/javascript', 'pdfjs/wasm/openjpeg.wasm': 'application/wasm',
     'pdfjs/cmaps/78-EUC-H.bcmap': 'application/octet-stream', 'favicon.ico': 'image/png',

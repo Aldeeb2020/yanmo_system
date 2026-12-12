@@ -3,7 +3,7 @@
 .company-profile-tabs a:hover { color: var(--brand); background: #fbf4f6; }
 .company-profile-tabs a[aria-current='page'] { color: var(--brand-dark); border-block-end-color: var(--brand); }
 .company-documents-page { display: grid; gap: 1rem; }
-.company-documents-page .page-heading { margin-block-end: .25rem; }
+.company-documents-page .feature-heading + .company-profile-tabs { margin-block-start: 0; }
 .company-document-dialog input[type='file'] { min-width: 0; }
 .document-table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
 .document-table { width: 100%; min-width: 700px; border-collapse: collapse; text-align: start; font-size: .9rem; }

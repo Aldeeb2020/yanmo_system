@@ -1,10 +1,12 @@
 import { DomainError, riyadhDay } from '../../shared/domain.mjs';
 import { attendanceOvertimeNote, attendancePdfModel } from './report.mjs';
+import { isBiometricXls, readBiometricXls } from '../../formats/biometric-xls.mjs';
 import { importRowLimit, readAttendanceWorkbook, writeAttendanceWorkbook, xlsxType } from '../../formats/workbook.mjs';
 
 const minute = 60_000;
 const dayLength = 86_400_000;
 const defaultPayrollDays = 30;
+const standardPayrollCycleDays = 30;
 export const attendanceRangeDays = 366;
 const monthPattern = /^[1-9]\d{3}-(0[1-9]|1[0-2])$/;
 const datePattern = /^[1-9]\d{3}-(0[1-9]|1[0-2])-([012]\d|3[01])$/;
@@ -20,7 +22,7 @@ const termInputs = ['monthly_salary', 'workdays', ...termColumns.slice(1)];
 const settingsColumns = ['rest_days', 'grace_minutes', 'scheduled_in', 'scheduled_out', 'payroll_days'];
 const dayColumns = ['status', 'actual_in', 'actual_out',
   'manual_deduction_cents', 'deduction_override_cents', 'notes'];
-const moneyColumns = ['gross', 'automatic_deduction', 'manual_deduction', 'override_adjustment', 'deduction', 'net'];
+const moneyColumns = ['gross', 'late_deduction', 'automatic_deduction', 'manual_deduction', 'override_adjustment', 'deduction', 'net'];
 const emptyTerms = { salary_cents: null, payroll_days: null, scheduled_in: null, scheduled_out: null,
   weekday_modes: '{}', grace_minutes: null, weekday_schedule: '{}' };
 const defaultSettings = {
@@ -37,7 +39,7 @@ const attendanceSelect = `SELECT e.*, p.name, t.effective_month, t.salary_cents,
 const summaryCounts = {
   employee_count: 1, missing_salary_count: 0, work_days: 0, paid_leave_days: 0, unpaid_leave_days: 0,
   absent_days: 0, off_days: 0, unrecorded_days: 0, incomplete_days: 0, worked_minutes: 0,
-  late_minutes: 0, chargeable_late_minutes: 0, early_minutes: 0, overtime_minutes: 0,
+  late_minutes: 0, late_after_grace_minutes: 0, chargeable_late_minutes: 0, early_minutes: 0, overtime_minutes: 0,
 };
 
 function normalize(value) {
@@ -46,6 +48,15 @@ function normalize(value) {
 
 function codeKey(value) {
   return normalize(value).normalize('NFKC').toLowerCase();
+}
+
+function fingerprintNumber(value) {
+  const number = typeof value === 'string' ? normalize(value) : value;
+  if (number == null || number === '') return null;
+  if (typeof number !== 'string' || number.length > 60 || /[\u0000-\u001f\u007f]/.test(number)) {
+    throw new DomainError('أدخل رقم بصمة صحيحًا حتى 60 حرفًا.', 400, { fingerprint_code: 'أدخل رقم بصمة صحيحًا.' });
+  }
+  return number;
 }
 
 function normalizedHeader(value) {
@@ -90,8 +101,9 @@ function attendancePeriod(query) {
   if (!isDate(from) || !isDate(to)) throw new DomainError('أدخل تاريخ بداية ونهاية صالحين للفترة.');
   const start = Date.parse(`${from}T00:00:00Z`);
   const end = Date.parse(`${to}T00:00:00Z`);
+  const days = (end - start) / dayLength + 1;
   if (end < start) throw new DomainError('تاريخ النهاية يجب أن يوافق تاريخ البداية أو يأتي بعده.');
-  if ((end - start) / dayLength + 1 > attendanceRangeDays) {
+  if (days > attendanceRangeDays) {
     throw new DomainError(`اختر فترة لا تتجاوز ${attendanceRangeDays} يومًا.`);
   }
 
@@ -104,7 +116,12 @@ function attendancePeriod(query) {
   }
   const month = to.slice(0, 7);
   const fullMonth = spans.length === 1 && spans[0].dates.length === spans[0].calendarDays;
-  return { from, to, month, spans, fullMonth, label: fullMonth ? month : `${from} – ${to}` };
+  let payrollCycleDays = null;
+  if (spans.length === 2) {
+    const cycleClosingDay = Math.min(Number(from.slice(-2)) - 1, spans[1].calendarDays);
+    if (days === standardPayrollCycleDays || Number(to.slice(-2)) === cycleClosingDay) payrollCycleDays = days;
+  }
+  return { from, to, month, spans, fullMonth, payrollCycleDays, label: fullMonth ? month : `${from} – ${to}` };
 }
 
 function times(value) {
@@ -281,7 +298,8 @@ function presentDay(row, terms, date, divisor) {
   const incomplete = status === 'work' && (!actualIn || !actualOut);
   const late = status === 'work' && arrival !== null ? Math.max(0, arrival) : 0;
   const early = status === 'work' && departure !== null ? Math.max(0, planned - Math.max(0, departure)) : 0;
-  const chargeableLate = Math.min(planned, Math.max(0, late - terms.grace_minutes));
+  const lateAfterGrace = Math.max(0, late - terms.grace_minutes);
+  const chargeableLate = Math.min(planned, lateAfterGrace);
   let auto = 0;
   if (chargeableLate) {
     auto = roundedQuotient((terms.salary_cents ?? 0) * chargeableLate, divisor * planned);
@@ -293,7 +311,8 @@ function presentDay(row, terms, date, divisor) {
   return {
     date, weekday_name: weekdayNames[weekday], recorded: Boolean(row), status,
     expected_in: expectedIn, expected_out: expectedOut, actual_in: actualIn, actual_out: actualOut,
-    worked_minutes: elapsed - overtime, late_minutes: late, chargeable_late_minutes: chargeableLate, overtime_minutes: overtime,
+    worked_minutes: elapsed - overtime, grace_minutes: terms.grace_minutes, late_minutes: late, late_after_grace_minutes: lateAfterGrace,
+    chargeable_late_minutes: chargeableLate, overtime_minutes: overtime,
     early_minutes: early, incomplete, notes: row?.notes ?? null,
     manual_deduction: asMoney(manual), deduction_override: asMoney(override), automatic_deduction: asMoney(auto),
     override_adjustment: asMoney(charge - auto - manual), deduction: asMoney(charge),
@@ -316,7 +335,8 @@ function publicTerms(row, settings) {
 
 function publicEmployee(row, settings) {
   return {
-    person_id: row.person_id, name: row.name, employee_code: row.employee_code, ...publicTerms(row, settings),
+    person_id: row.person_id, name: row.name, employee_code: row.employee_code,
+    fingerprint_code: row.fingerprint_code, ...publicTerms(row, settings),
   };
 }
 
@@ -324,36 +344,49 @@ function presentSummary(summary) {
   return { ...summary, ...Object.fromEntries(moneyColumns.map((field) => [field, asMoney(summary[field])])) };
 }
 
-function employeeMonth(row, storedDays, { month, dates, calendarDays, settings }, includeDays) {
+function employeeMonth(row, storedDays, { month, dates, calendarDays, settings }, includeDays, gross) {
   const employee = publicEmployee(row, settings);
   const terms = { ...employee, salary_cents: row.salary_cents };
   const divisor = terms.effective_payroll_days;
-  const payroll = { month, payroll_days: divisor,
-    daily_wage: row.salary_cents === null ? null : asMoney(roundedQuotient(row.salary_cents, divisor)) };
-  const start = Number(dates[0].slice(-2)) - 1;
-  const end = Number(dates.at(-1).slice(-2));
-  // Allocate cents across calendar days so adjoining periods sum to the full monthly salary.
-  const gross = row.salary_cents === null ? null
-    : roundedQuotient(row.salary_cents * end, calendarDays) - roundedQuotient(row.salary_cents * start, calendarDays);
   const days = [];
   const summary = { ...summaryCounts, missing_salary_count: Number(row.salary_cents === null), gross,
-    automatic_deduction: 0, manual_deduction: 0, override_adjustment: 0, deduction: 0, net: null };
+    late_deduction: 0, automatic_deduction: 0, manual_deduction: 0, override_adjustment: 0, deduction: 0, net: null };
   for (const date of dates) {
     const day = presentDay(storedDays.get(date), terms, date, divisor);
     if (includeDays) days.push(day);
     summary[`${day.status}_days`]++;
     summary.incomplete_days += Number(day.incomplete);
-    for (const field of ['worked_minutes', 'late_minutes', 'chargeable_late_minutes', 'early_minutes', 'overtime_minutes']) summary[field] += day[field];
+    for (const field of ['worked_minutes', 'late_minutes', 'late_after_grace_minutes', 'chargeable_late_minutes', 'early_minutes', 'overtime_minutes']) {
+      summary[field] += day[field];
+    }
     for (const field of ['automatic_deduction', 'manual_deduction', 'override_adjustment', 'deduction']) {
       summary[field] += Math.round(day[field] * 100);
     }
+    if (day.status === 'work') summary.late_deduction += Math.round(day.automatic_deduction * 100);
   }
   if (summary.gross !== null) summary.net = summary.gross - summary.deduction;
+  const payroll = { month, payroll_days: divisor, covered_days: dates.length, calendar_days: calendarDays,
+    monthly_salary: employee.monthly_salary, gross: asMoney(gross),
+    daily_wage: row.salary_cents === null ? null : asMoney(roundedQuotient(row.salary_cents, divisor)) };
   return { employee, summary, days, payroll };
 }
 
-function employeePeriod(personId, storedDays, months, includeDays) {
-  const parts = months.map((month) => employeeMonth(month.staff.get(personId), storedDays, month, includeDays));
+function employeePeriod(personId, storedDays, months, includeDays, payrollCycleDays) {
+  let cycleAccrual = 0;
+  const parts = months.map((span) => {
+    const row = span.staff.get(personId);
+    const salary = row.salary_cents;
+    let gross = null;
+    if (salary !== null) {
+      const divisor = payrollCycleDays ?? span.calendarDays;
+      const before = payrollCycleDays ? cycleAccrual : salary * (Number(span.dates[0].slice(-2)) - 1);
+      const after = before + salary * span.dates.length;
+      // Round cumulative amounts so the displayed portions reconcile in cents.
+      gross = roundedQuotient(after, divisor) - roundedQuotient(before, divisor);
+      if (payrollCycleDays) cycleAccrual = after;
+    }
+    return employeeMonth(row, storedDays, span, includeDays, gross);
+  });
   const summary = sumSummaries(parts.map((part) => part.summary));
   summary.employee_count = 1;
   summary.missing_salary_count = Number(summary.missing_salary_count > 0);
@@ -386,6 +419,14 @@ const importHeaders = {
 };
 const headerKeys = new Map(Object.entries(importHeaders).flatMap(([key, labels]) =>
   labels.map((label) => [normalizedHeader(label), key])));
+const biometricTimestampHeader = 'التاريخ والوقت';
+const fingerprintHeaders = new Set(['رقم البصمه', 'رقم البصمة', 'fingerprint number', 'fingerprint code', 'fingerprint id']);
+const biometricColumns = [
+  { label: 'الإسم', width: 29 }, { label: 'رقم البصمه', width: 18, format: 'text' },
+  { label: biometricTimestampHeader, width: 24, format: 'datetime' },
+  { label: '', width: 10 }, { label: '', width: 10 }, { label: 'الرقم', width: 14 },
+  { label: '', width: 10 }, { label: 'رقم الكارت', width: 16 },
+];
 const importStatuses = new Map([
   ...Object.entries(statuses).flatMap(([key, label]) => [[normalizedHeader(key), key], [normalizedHeader(label), key]]),
   ['حاضر', 'work'], ['حضور', 'work'], ['غائب', 'absent'], ['اجازة غير مدفوعة', 'unpaid_leave'],
@@ -421,17 +462,137 @@ function excelTime(value) {
   return `${String(adjusted).padStart(2, '0')}:${minutes}`;
 }
 
+function biometricTimestamp(value, date1904) {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 1) {
+    return [excelDate(value, date1904), excelTime(value % 1)];
+  }
+  const text = normalize(value).match(/^(\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4})[T ]+(.+)$/);
+  return text ? [excelDate(text[1], date1904), excelTime(text[2])] : [];
+}
+
+function biometricNumberLookup(staff, fields) {
+  const exact = new Map();
+  const numeric = new Map();
+  const numericKey = (value) => /^\d+$/.test(value) ? value.replace(/^0+(?=\d)/, '') : null;
+  const add = (map, key, employee) => {
+    if (!map.has(key)) map.set(key, new Set());
+    map.get(key).add(employee);
+  };
+  for (const employee of staff) {
+    for (const field of fields) {
+      const key = employee[field];
+      if (!key) continue;
+      add(exact, key, employee);
+      const unpadded = numericKey(key);
+      if (unpadded !== null) add(numeric, unpadded, employee);
+    }
+  }
+  return (value) => {
+    const key = codeKey(value);
+    const matches = exact.get(key);
+    // Numeric Excel cells may have lost leading zeroes. Their owner must still be unique.
+    const found = typeof value === 'number' || !matches ? numeric.get(numericKey(key)) ?? matches : matches;
+    return found ? [...found] : [];
+  };
+}
+
+function biometricRowError(number, message) {
+  return new DomainError(`الصف ${number} · ${message}`, 400, { [`row_${number}`]: message });
+}
+
+function biometricEmployee(target, codeMatches, fingerprintMatches, knownName, hasCode, number) {
+  const [byCode] = codeMatches;
+  if (codeMatches.length > 1) {
+    throw biometricRowError(number, 'الرقم الوظيفي يطابق أكثر من موظف. اكتب الرقم كاملاً كنص مع الأصفار في بدايته.');
+  }
+  if (!target && hasCode && !byCode) {
+    throw biometricRowError(number, 'الرقم الوظيفي غير مسجل في هذه الشركة.');
+  }
+  const identified = target || byCode;
+  if (!identified && fingerprintMatches.length > 1) {
+    throw biometricRowError(number, 'رقم البصمة يطابق أكثر من موظف. أضف الرقم الوظيفي لتحديد الموظف الصحيح.');
+  }
+  const employee = identified ?? fingerprintMatches[0];
+  if (!employee) throw biometricRowError(number, 'رقم البصمة غير مسجل في هذه الشركة.');
+  if ((byCode && byCode !== employee) || (knownName && knownName !== employee) ||
+      (fingerprintMatches.length && !fingerprintMatches.includes(employee))) {
+    throw biometricRowError(number, 'الرقم الوظيفي أو رقم البصمة أو الاسم يشير إلى موظف آخر.');
+  }
+  return employee;
+}
+
+function parseBiometricImport(book, staff, target, names) {
+  const [header, ...punches] = book.records;
+  const columns = header?.cells.map(normalizedHeader) ?? [];
+  const timestamp = columns.indexOf(biometricTimestampHeader);
+  if (timestamp < 0 || columns.lastIndexOf(biometricTimestampHeader) !== timestamp || !punches.length) {
+    throw new DomainError('ملف جهاز البصمة يجب أن يحتوي على عمود «التاريخ والوقت» وسجل بصمات.');
+  }
+
+  const identifiers = columns.map((label) => fingerprintHeaders.has(label) ? 'fingerprint' : headerKeys.get(label));
+  const nameIndex = identifiers.indexOf('name');
+  const codeIndex = identifiers.indexOf('employee_code');
+  const fingerprintIndex = identifiers.indexOf('fingerprint');
+  if (['name', 'employee_code', 'fingerprint'].some((key) => identifiers.indexOf(key) !== identifiers.lastIndexOf(key))) {
+    throw new DomainError('احذف أعمدة الاسم أو الرقم المكررة من ملف البصمة.');
+  }
+  if (!target && codeIndex < 0 && fingerprintIndex < 0) {
+    throw new DomainError('أضف عمود «رقم البصمة» أو «الرقم الوظيفي» لمطابقة الموظفين في ملف البصمة.');
+  }
+  const matchCode = biometricNumberLookup(staff, ['code_key']);
+  const matchFingerprint = biometricNumberLookup(staff, ['fingerprint_key', 'code_key']);
+  const days = new Map();
+  const employees = new Set();
+  let nameKey = '';
+  let fingerprintCode = '';
+  for (const { number, cells } of punches) {
+    const name = codeKey(cells[nameIndex]);
+    const code = cells[codeIndex];
+    const fingerprint = codeKey(cells[fingerprintIndex]);
+    const hasCode = Boolean(codeKey(code));
+    if (!target && !hasCode && !fingerprint) {
+      throw biometricRowError(number, 'أدخل الرقم الوظيفي أو رقم البصمة.');
+    }
+    if (target && ((name && nameKey && name !== nameKey) || (fingerprint && fingerprintCode && fingerprint !== fingerprintCode))) {
+      throw biometricRowError(number, 'ملف جهاز البصمة يحتوي على سجلات لأكثر من موظف.');
+    }
+    nameKey ||= name;
+    fingerprintCode ||= fingerprint;
+    const employee = biometricEmployee(target, matchCode(code), matchFingerprint(cells[fingerprintIndex]), names.get(name), hasCode, number);
+    const [date, time] = biometricTimestamp(cells[timestamp], book.date1904);
+    if (!isDate(date) || !timePattern.test(time)) {
+      throw biometricRowError(number, 'تاريخ البصمة أو وقتها غير صالح.');
+    }
+    employees.add(employee);
+    const key = `${employee.person_id}/${date}`;
+    if (!days.has(key)) days.set(key, { number, cells: [date], employee });
+    const times = days.get(key).cells;
+    if (time < '13:00') {
+      if (!times[1] || time < times[1]) times[1] = time;
+    } else if (!times[2] || time > times[2]) times[2] = time;
+  }
+  const rows = [...days.values()].sort((a, b) => a.cells[0].localeCompare(b.cells[0]));
+  const period = { from: rows[0].cells[0], to: rows.at(-1).cells[0] };
+  if (!target) period.employee_count = employees.size;
+  return { keys: ['date', 'actual_in', 'actual_out'], rows, date1904: false, period };
+}
+
 function parseImport(bytes, personId) {
   if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > 5 * 1024 * 1024) {
     throw new DomainError('اختر ملف حضور بحجم يصل إلى 5 ميبيبايت.');
   }
+  const legacyXls = isBiometricXls(bytes);
   let book;
   try {
-    book = readAttendanceWorkbook(bytes);
+    book = legacyXls ? readBiometricXls(bytes) : readAttendanceWorkbook(bytes);
   } catch {
+    if (legacyXls) throw new DomainError('تعذّر قراءة ملف جهاز البصمة بصيغة XLS.');
     throw new DomainError(`تعذّر قراءة الملف. استخدم ملف XLSX أو CSV بترميز UTF-8 ويحتوي على ${importRowLimit} سجل كحد أقصى.`);
   }
   const [header, ...rows] = book.records;
+  if (legacyXls || header?.cells.some((cell) => normalizedHeader(cell) === biometricTimestampHeader)) {
+    return { biometric: book };
+  }
   if (!header || !rows.length) throw new DomainError('الملف لا يحتوي على سجلات حضور.');
   const keys = header.cells.map((cell) => headerKeys.get(normalizedHeader(cell)));
   const discovered = keys.filter(Boolean);
@@ -564,13 +725,14 @@ export class Attendance {
     const people = [...staff.keys()];
     const byPerson = new Map(people.map((personId) => [personId, new Map()]));
     for (const day of records) byPerson.get(day.person_id).set(day.date, day);
-    const details = people.map((personId) => employeePeriod(personId, byPerson.get(personId), months, forReport || personId === selected));
+    const details = people.map((personId) => employeePeriod(personId, byPerson.get(personId), months,
+      forReport || personId === selected, period.payrollCycleDays));
     return { company, period, selected, details, settings };
   }
 
   list(companyId, query, permissions) {
     requireAttendance(permissions, 'view');
-    const { company, period: { month, from, to }, selected, details, settings } = this.periodData(companyId, query);
+    const { company, period: { month, from, to, payrollCycleDays }, selected, details, settings } = this.periodData(companyId, query);
     const policies = this.db.prepare('SELECT * FROM attendance_company_settings WHERE company_id = ? ORDER BY effective_month DESC')
       .all(companyId);
     const terms = new Map(details.map(({ employee }) => [employee.person_id, []]));
@@ -579,7 +741,8 @@ export class Attendance {
       terms.get(row.person_id).push(publicTerms(row, publicSettings(policy)));
     }
     return {
-      company, month, from, to, settings, selected_person_id: selected, days: details.find(({ employee }) => employee.person_id === selected)?.days ?? [],
+      company, month, from, to, payroll_cycle_days: payrollCycleDays, settings, selected_person_id: selected,
+      days: details.find(({ employee }) => employee.person_id === selected)?.days ?? [],
       employees: details.map(({ employee, summary, payrollPeriods }) => ({
         ...employee, summary: presentSummary(summary), payroll_periods: payrollPeriods, salary_terms: terms.get(employee.person_id),
       })),
@@ -612,20 +775,31 @@ export class Attendance {
       const duplicateCode = this.db.prepare('SELECT 1 FROM attendance_employees WHERE company_id = ? AND code_key = ? AND person_id <> ?')
         .get(companyId, normalizedCode, personId);
       if (duplicateCode) throw new DomainError('الرقم الوظيفي مستخدم في هذه الشركة.', 409, { employee_code: 'اختر رقمًا وظيفيًا آخر.' });
+      const fingerprintCode = Object.hasOwn(payload, 'fingerprint_code') ? fingerprintNumber(payload.fingerprint_code) : prior?.fingerprint_code ?? null;
+      const fingerprintKey = fingerprintCode === null ? null : codeKey(fingerprintCode);
+      if (fingerprintKey && this.db.prepare(`SELECT 1 FROM attendance_employees
+        WHERE company_id = ? AND fingerprint_key = ? AND person_id <> ?`).get(companyId, fingerprintKey, personId)) {
+        throw new DomainError('رقم البصمة مستخدم في هذه الشركة.', 409, { fingerprint_code: 'اختر رقم بصمة آخر.' });
+      }
       const terms = readTerms(payload, prior ?? emptyTerms);
       const termChanges = termColumns.filter((field) => prior && terms[field] !== prior[field]);
       const firstTerms = !prior?.effective_month;
       const newPeriod = Object.hasOwn(payload, 'effective_month') && prior?.effective_month !== month &&
         termInputs.some((field) => Object.hasOwn(payload, field));
       const changedFields = [];
+      const codeChanged = employeeCode !== prior?.employee_code;
+      const fingerprintChanged = fingerprintCode !== (prior?.fingerprint_code ?? null);
       if (!prior) {
-        this.db.prepare('INSERT INTO attendance_employees VALUES (?, ?, ?, ?)').run(companyId, personId, employeeCode, normalizedCode);
-        changedFields.push('person_id', 'employee_code');
-      } else if (employeeCode !== prior.employee_code) {
-        this.db.prepare('UPDATE attendance_employees SET employee_code = ?, code_key = ? WHERE company_id = ? AND person_id = ?')
-          .run(employeeCode, normalizedCode, companyId, personId);
-        changedFields.push('employee_code');
+        this.db.prepare(`INSERT INTO attendance_employees
+          (company_id, person_id, employee_code, code_key, fingerprint_code, fingerprint_key) VALUES (?, ?, ?, ?, ?, ?)`)
+          .run(companyId, personId, employeeCode, normalizedCode, fingerprintCode, fingerprintKey);
+        changedFields.push('person_id');
+      } else if (codeChanged || fingerprintChanged) {
+        this.db.prepare(`UPDATE attendance_employees SET employee_code = ?, code_key = ?, fingerprint_code = ?, fingerprint_key = ?
+          WHERE company_id = ? AND person_id = ?`).run(employeeCode, normalizedCode, fingerprintCode, fingerprintKey, companyId, personId);
       }
+      if (codeChanged) changedFields.push('employee_code');
+      if (fingerprintChanged) changedFields.push('fingerprint_code');
       if (firstTerms || newPeriod || termChanges.length) {
         this.db.prepare(`INSERT INTO attendance_terms (company_id, person_id, effective_month, ${termColumns.join(', ')})
           VALUES (?, ?, ?, ${termColumns.map(() => '?').join(', ')}) ON CONFLICT(company_id, person_id, effective_month)
@@ -737,10 +911,10 @@ export class Attendance {
   importFile(companyId, bytes, actor, permissions, personId = null) {
     requireAttendance(permissions, 'edit');
     this.requireCompany(companyId);
-    const { keys, rows, date1904 } = parseImport(bytes, personId);
+    const parsed = parseImport(bytes, personId);
     return this.store.transaction(() => {
       this.requireCompany(companyId);
-      const staff = this.db.prepare(`SELECT e.person_id, e.code_key, p.name FROM attendance_employees e
+      const staff = this.db.prepare(`SELECT e.person_id, e.code_key, e.fingerprint_key, p.name FROM attendance_employees e
         JOIN people p ON p.id = e.person_id WHERE e.company_id = ?`).all(companyId);
       const target = personId && staff.find((person) => person.person_id === personId);
       if (personId && !target) throw new DomainError('الموظف غير مسجل في هذه الشركة.', 404);
@@ -750,14 +924,15 @@ export class Attendance {
         const key = codeKey(person.name);
         names.set(key, names.has(key) ? null : person);
       }
+      const { keys, rows, date1904, period } = parsed.biometric ? parseBiometricImport(parsed.biometric, staff, target, names) : parsed;
       const mistakes = {};
       const seen = new Set();
       const counts = { imported: 0, created: 0, updated: 0, unchanged: 0 };
       let rejected = 0;
-      for (const { cells, number } of rows) {
+      for (const { cells, number, employee: matchedEmployee } of rows) {
         try {
           const { employee_code: code, name, date, ...day } = importDay(cells, keys, date1904);
-          const employee = codeKey(code) ? codes.get(codeKey(code)) : codeKey(name) ? names.get(codeKey(name)) : target;
+          const employee = matchedEmployee ?? (codeKey(code) ? codes.get(codeKey(code)) : codeKey(name) ? names.get(codeKey(name)) : target);
           if (!employee || (target && employee.person_id !== target.person_id)) {
             throw new DomainError('تعذّر مطابقة الموظف مع نطاق الاستيراد. تحقق من الاسم أو الرقم الوظيفي.');
           }
@@ -776,14 +951,22 @@ export class Attendance {
       }
       if (rejected) throw new DomainError(`تعذّر استيراد الملف بسبب ${rejected} صف به أخطاء.`, 400, mistakes);
       if (counts.created || counts.updated) this.audit('import', companyId, null, null, actor, ['days']);
-      return counts;
+      return { ...counts, ...period };
     });
   }
 
-  template(companyId, permissions) {
+  template(companyId, permissions, personId = null, format = null) {
     if (permissions.has('attendance:edit')) requireAttendance(permissions, 'edit');
     else requireAttendance(permissions, 'view');
     this.requireCompany(companyId);
+    if (personId) {
+      this.requireEmployee(companyId, personId, riyadhDay().slice(0, 7));
+      return workbook('قالب جهاز البصمة.xlsx', [{ name: 'Sheet 1', columns: biometricColumns, rows: [], filter: false }]);
+    }
+    if (format === 'biometric') {
+      const columns = [...biometricColumns, { label: 'الرقم الوظيفي', width: 18, format: 'text' }];
+      return workbook('قالب جهاز البصمة لجميع الموظفين.xlsx', [{ name: 'Sheet 1', columns, rows: [], filter: false }]);
+    }
     const employees = this.db.prepare(`${attendanceSelect} ORDER BY p.name, e.employee_code`)
       .all(riyadhDay().slice(0, 7), companyId);
     return workbook('نموذج استيراد الحضور.xlsx', [
@@ -802,6 +985,10 @@ export class Attendance {
         ? [{ label: 'الشهر' }] : [{ label: 'من تاريخ' }, { label: 'إلى تاريخ' }])],
       rows: [[company.name, ...(period.fullMonth ? [period.month] : [period.from, period.to])]],
     };
+    if (period.payrollCycleDays) {
+      cover.columns.push({ label: 'أيام دورة الرواتب الشهرية', width: 25 });
+      cover.rows[0].push(period.payrollCycleDays);
+    }
     const summarySpec = period.fullMonth ? summaryColumns : summaryColumns.map(([key, label, width]) => [
       key, key === 'gross' ? 'إجمالي الراتب للفترة (ر.س)' : key === 'net' ? 'صافي الفترة (ر.س)' : label, width,
     ]);

@@ -1,3 +1,5 @@
+import { maxAttachmentBytes, maxAttachmentMiB } from '/attachment-limits.js';
+
 export const legalForms = [
   ['llc', 'شركة ذات مسؤولية محدودة'], ['single_member_llc', 'شركة ذات مسؤولية محدودة من شخص واحد'],
   ['joint_stock', 'شركة مساهمة'], ['simplified_joint_stock', 'شركة مساهمة مبسطة'],
@@ -13,18 +15,22 @@ const companyCategories = [
   ['zakat_tax', 'وثائق الزكاة والضريبة'], ['other', 'وثيقة أخرى'],
 ];
 const docSections = {
-  owners: { title: 'لوحة المستندات', profile: 'بيانات الشركة', permission: 'company_docs', categories: companyCategories },
+  owners: {
+    title: 'لوحة المستندات', profile: 'بيانات الشركة', permission: 'company_docs',
+    headingIcons: ['building', 'file', 'check'], categories: companyCategories,
+  },
   cars: {
     title: 'وثائق السيارة', profile: 'بيانات السيارة', permission: 'record_docs',
+    headingIcons: ['car', 'file', 'shield'],
     categories: [['insurance', 'التأمين'], ['inspection', 'الفحص الدوري'], ['registration', 'استمارة السيارة'], ['other', 'وثيقة أخرى']],
   },
   people: {
     title: 'وثائق الفرد', profile: 'بيانات الفرد', permission: 'record_docs',
+    headingIcons: ['user', 'file', 'shield'],
     categories: [['employment_contract', 'عقد العمل'], ['residency', 'الإقامة'], ['national_id', 'الهوية الوطنية'], ['national_address', 'العنوان الوطني'], ['other', 'وثيقة أخرى']],
   },
 };
 const fileTypes = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
-const fileLimit = 10 * 1024 * 1024;
 
 function pathFor(kind, id, docId = '') {
   return `/api/${kind}/${encodeURIComponent(id)}/documents${docId ? `/${encodeURIComponent(docId)}` : ''}`;
@@ -282,7 +288,7 @@ function uploadMime(file) {
   const mime = Object.hasOwn(fileTypes, extension) ? fileTypes[extension] : undefined;
   let problem;
   if (!mime || (file.type && file.type !== mime)) problem = 'اختر ملف PDF أو JPEG أو PNG.';
-  else if (!file.size || file.size > fileLimit) problem = 'اختر ملفًا لا يتجاوز 10 ميغابايت.';
+  else if (!file.size || file.size > maxAttachmentBytes) problem = `اختر ملفًا لا يتجاوز ${maxAttachmentMiB} ميغابايت.`;
   if (problem) throw Object.assign(new Error('راجع مرفق الوثيقة وحاول مجددًا.'), { fields: { file: problem } });
   return mime;
 }
@@ -588,6 +594,7 @@ function openDocumentVersions(context, kind, record, doc, editor, refresh) {
   const path = `${pathFor(kind, record.id, doc.id)}/versions`;
   const upload = editor ? `<form class="document-version-upload" novalidate>
     <div class="document-version-upload-start"><label class="document-version-dropzone"><span class="record-label">اسحب ملفات الإصدارات هنا أو اخترها</span>
+      <small class="muted">PDF أو JPEG أو PNG حتى ${maxAttachmentMiB} ميغابايت لكل ملف</small>
       <input name="files" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"></label>
       <button type="submit" class="button primary" disabled>${context.icon('upload', 16)}رفع الملفات</button></div>
     <div data-pending-files hidden><p class="muted">اكتب رقم النسخة أو اتركه للترقيم التلقائي. الملف في أعلى القائمة سيصبح النسخة الحالية.</p>
@@ -866,7 +873,7 @@ function editDocument(context, kind, record, doc, suggestion, refresh) {
     field(context, 'notes', 'ملاحظات', existing.notes, { type: 'textarea', wide: true }),
   ].join('');
   const upload = existing.filename ? `<div class="asset-current-file">${context.icon('file', 17)}<bdi>${context.escape(existing.filename)}</bdi></div>`
-    : field(context, 'file', 'المرفق (PDF أو JPEG أو PNG حتى 10 ميغابايت)', '', { type: 'file', wide: true }) + initialVersionNumberField(context);
+    : field(context, 'file', `المرفق (PDF أو JPEG أو PNG حتى ${maxAttachmentMiB} ميغابايت)`, '', { type: 'file', wide: true }) + initialVersionNumberField(context);
   const form = openForm(context, doc ? 'تعديل الوثيقة' : 'إضافة وثيقة', `<div class="record-form-grid">${fields}${upload}</div>`, 'حفظ الوثيقة', async (current, node) => {
     const data = new FormData(current);
     const file = await readFile(data.get('file'));
@@ -902,7 +909,7 @@ export function uploadDocumentFile(context, kind, record, doc, suggestion, refre
     return;
   }
   const title = `رفع مرفق ${suggestion.name}`;
-  const input = field(context, 'file', 'اختر ملف PDF أو JPEG أو PNG حتى 10 ميغابايت', '', { type: 'file', required: true }) + initialVersionNumberField(context);
+  const input = field(context, 'file', `اختر ملف PDF أو JPEG أو PNG حتى ${maxAttachmentMiB} ميغابايت`, '', { type: 'file', required: true }) + initialVersionNumberField(context);
   openForm(context, title, input, 'رفع المرفق', async (form, node) => {
     const file = await readFile(form.elements.namedItem('file').files[0]);
     if (!file) throw Object.assign(new Error('اختر الملف المطلوب رفعه.'), { fields: { file: 'هذا الحقل مطلوب.' } });
@@ -943,6 +950,8 @@ export async function renderRecordDocuments(context, kind, id, documentId) {
   const formName = kind === 'owners' ? legalForms.find(([key]) => key === record.legal_form)?.[1] : '';
   const company = kind === 'owners';
   const add = mayEdit ? `<button class="button primary" type="button" data-doc-add="${company ? 'other' : ''}">${context.icon('plus', 18)}${company ? 'إضافة مستند باسم مخصص' : 'إضافة وثيقة'}</button>` : '';
+  const headingActions = `<div class="record-heading-actions">${company ? '' : reportLink(context, kind, id)}${add}</div>`;
+  const caption = context.escape([record.name, formName].filter(Boolean).join(' · '));
   let body;
   if (company) {
     body = companyBoard(context, record, active, archived, { view: mayView, edit: mayEdit });
@@ -955,7 +964,7 @@ export async function renderRecordDocuments(context, kind, id, documentId) {
   }
   context.root.innerHTML = `<div class="company-documents-page">
     <a class="record-back" href="#${kind}/${encodeURIComponent(id)}">${context.icon('chevronRight', 16)}${section.profile}</a>
-    <div class="page-heading"><div><h1>${section.title}</h1><p>${context.escape([record.name, formName].filter(Boolean).join(' · '))}</p></div><div class="record-heading-actions">${company ? '' : reportLink(context, kind, id)}${add}</div></div>
+    ${context.featureHeading(section.title, caption, headingActions, section.headingIcons)}
     ${documentTabs(context, kind, id, 'documents')}
     ${body}
   </div>`;
@@ -970,7 +979,7 @@ export async function renderRecordDocuments(context, kind, id, documentId) {
   const byId = new Map(documents.map((doc) => [doc.id, doc]));
   bindDocumentVersions(context, kind, record, byId, mayEdit, refresh);
   context.focusSearchResult(context.root, documentId);
-  if (!mayEdit) return;
+  if (!mayEdit) return true;
   context.root.querySelectorAll('[data-doc-add]').forEach((button) => button.addEventListener('click', () => {
     editDocument(context, kind, record, null, { category: button.dataset.docAdd, name: button.dataset.docTitle }, refresh);
   }));
@@ -991,4 +1000,5 @@ export async function renderRecordDocuments(context, kind, id, documentId) {
       if (doc) callback(doc);
     }));
   }
+  return true;
 }

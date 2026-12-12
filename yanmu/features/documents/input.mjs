@@ -1,8 +1,8 @@
 import { DomainError, expiryStatus, riyadhDay } from '../../shared/domain.mjs';
 import { documentFilename, requireVersionNumber } from '../../files/storage.mjs';
 import { input, requireBody, validation } from '../../shared/input.mjs';
+import { maxAttachmentBase64Length, maxAttachmentBytes, maxAttachmentMiB } from '../../shared/attachment-limits.mjs';
 
-const fileLimit = 10 * 1024 * 1024;
 const typesByExtension = new Map([['pdf', 'application/pdf'], ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg']]);
 const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
 const pngEnd = Buffer.from('0000000049454e44ae426082', 'hex');
@@ -64,11 +64,11 @@ export function readDocumentFile(file, documentTitle, versionNumber, extra = {})
   if (filename.length > 200 || illegalName.test(filename) || !mimeType || (declaredMime && declaredMime !== mimeType)) {
     throw validation({ file: badFile });
   }
-  const tooLarge = 'الحد الأقصى لحجم المرفق 10 ميغابايت.';
-  if (file.data.length > Math.ceil(fileLimit / 3) * 4) throw validation({ file: tooLarge }, 413);
+  const tooLarge = `الحد الأقصى لحجم المرفق ${maxAttachmentMiB} ميغابايت.`;
+  if (file.data.length > maxAttachmentBase64Length) throw validation({ file: tooLarge }, 413);
   if (file.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.data)) throw validation({ file: badFile });
   const data = Buffer.from(file.data, 'base64');
-  if (data.length > fileLimit) throw validation({ file: tooLarge }, 413);
+  if (data.length > maxAttachmentBytes) throw validation({ file: tooLarge }, 413);
   if (!data.length || data.toString('base64') !== file.data ||
       !(format ? format.validate(data) : matchesFileType(data, mimeType))) {
     throw validation({ file: badFile });

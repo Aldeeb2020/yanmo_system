@@ -1,4 +1,5 @@
 import { pdfReportLink } from '/company-documents.js';
+import { formatHijri, formatHijriMonthRange } from '/calendars.js';
 
 const statuses = [
   ['work', 'حضور'], ['paid_leave', 'إجازة مدفوعة'], ['unpaid_leave', 'إجازة غير مدفوعة'],
@@ -6,8 +7,9 @@ const statuses = [
 ];
 const weekdays = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const defaultPayrollDays = 30;
+const headingSymbols = ['calendar', 'clock', 'file'];
 const currency = new Intl.NumberFormat('ar-SA-u-nu-latn', {
-  style: 'currency', currency: 'SAR', currencyDisplay: 'code',
+  style: 'currency', currency: 'SAR', currencyDisplay: 'symbol',
 });
 const count = new Intl.NumberFormat('ar-SA-u-nu-latn');
 const calendarMonth = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
@@ -15,9 +17,6 @@ const calendarMonth = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
 });
 const tileDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
   day: 'numeric', month: 'short', timeZone: 'UTC',
-});
-const shortDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
-  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
 });
 const calendarDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
@@ -27,6 +26,11 @@ const calendarStates = {
   present: 'حضور', incomplete: 'بصمة ناقصة', absent: 'غياب',
   leave: 'إجازة', off: 'راحة', unrecorded: 'غير مسجل',
 };
+
+function payrollMonthLabel(month) {
+  const gregorian = calendarMonth.format(new Date(`${month}-01T00:00:00Z`));
+  return [gregorian, formatHijriMonthRange(month)].filter(Boolean).join(' · ');
+}
 
 function pathFor(company) {
   return `/api/owners/${encodeURIComponent(company)}/attendance`;
@@ -97,6 +101,10 @@ function payrollStats(summary) {
     ['إجمالي الخصم', money(summary.deduction)],
     ['صافي الفترة', money(summary.net), summary.net == null ? '' : summary.net < 0 ? 'negative' : 'net'],
   ];
+}
+
+function lateAfterGraceStat(summary) {
+  return ['إجمالي التأخير بعد السماح', minutes(summary.late_after_grace_minutes)];
 }
 
 function actionsMenu(context, label, symbol, content) {
@@ -207,10 +215,13 @@ function calendarTile(context, day, selected, today, draft, crossesMonths) {
   const tone = dayTone(day);
   const dateLabel = crossesMonths ? tileDate.format(timestamp) : count.format(timestamp.getUTCDate());
   const dayLabel = weekdays[timestamp.getUTCDay()];
-  const label = `${calendarDate.format(timestamp)}، ${calendarStates[tone]}، حضور ${actual_in || 'غير مسجل'}، انصراف ${actual_out || 'غير مسجل'}${draft ? '، تعديل بانتظار الحفظ' : ''}`;
+  const hijri = formatHijri(date);
+  const title = [calendarDate.format(timestamp), hijri].filter(Boolean).join('، ');
+  const label = `${title}، ${calendarStates[tone]}، حضور ${actual_in || 'غير مسجل'}، انصراف ${actual_out || 'غير مسجل'}${draft ? '، تعديل بانتظار الحفظ' : ''}`;
   return `<button type="button" class="attendance-calendar-day" data-attendance-date="${date}" data-tone="${tone}"
     aria-label="${context.escape(label)}" aria-pressed="${selected}" aria-controls="attendance-day-editor"${date === today ? ' aria-current="date"' : ''}${draft ? ' data-draft' : ''}>
-    <span class="attendance-calendar-date${crossesMonths ? ' attendance-calendar-date-range' : ''}"><time datetime="${date}">${dateLabel}</time><small>${dayLabel}</small></span>
+    <span class="attendance-calendar-date${crossesMonths ? ' attendance-calendar-date-range' : ''}"><time datetime="${date}">${dateLabel}</time><small>${dayLabel}</small>
+      ${hijri ? `<small class="attendance-calendar-hijri">${context.escape(hijri)}</small>` : ''}</span>
     <span class="attendance-calendar-times"><span><small>حضور</small><bdi dir="ltr">${context.escape(actual_in || '—')}</bdi></span>
       <span><small>انصراف</small><bdi dir="ltr">${context.escape(actual_out || '—')}</bdi></span></span>
     <span class="attendance-calendar-state">${calendarStates[tone]}</span></button>`;
@@ -224,8 +235,8 @@ function attendanceCalendar(context, days, period, state, today, editable) {
     const draft = state.drafts.get(day.date);
     return `<li class="attendance-calendar-cell">${calendarTile(context, { ...day, ...draft }, state.date === day.date, today, draft, crossesMonths)}</li>`;
   }).join('');
-  const start = shortDate.format(new Date(`${from}T00:00:00Z`));
-  const end = shortDate.format(new Date(`${to}T00:00:00Z`));
+  const start = context.escape(context.formatDate(from));
+  const end = context.escape(context.formatDate(to));
   const dates = `<time datetime="${from}">${start}</time>${from === to ? '' : ` إلى <time datetime="${to}">${end}</time>`}`;
   return `<section class="attendance-calendar" data-attendance-calendar aria-labelledby="attendance-calendar-title">
     <div class="attendance-calendar-header"><div><h3 id="attendance-calendar-title">تقويم الحضور والانصراف</h3>
@@ -245,7 +256,9 @@ function dayEditor(context, days, state, editable) {
   const day = { ...original, ...draft };
   const status = dayTone(day) === 'incomplete' ? calendarStates.incomplete : statuses.find(([value]) => value === day.status)?.[1];
   const dateLabel = calendarDate.format(new Date(`${day.date}T00:00:00Z`));
-  const heading = `<div class="attendance-day-editor-heading"><h4 tabindex="-1" data-attendance-day-heading>${dateLabel}</h4>
+  const hijri = formatHijri(day.date);
+  const heading = `<div class="attendance-day-editor-heading"><h4 tabindex="-1" data-attendance-day-heading>${dateLabel}
+    ${hijri ? `<small class="attendance-day-hijri">${context.escape(hijri)}</small>` : ''}</h4>
     <div class="attendance-day-navigation">
       <button type="button" class="icon-button" data-attendance-step="${days[index - 1]?.date || ''}" aria-label="اليوم السابق"${index === 0 ? ' disabled' : ''}>${context.icon('chevronRight', 18)}</button>
       ${action(context, 'التقويم', 'calendar', 'data-attendance-return')}
@@ -255,8 +268,14 @@ function dayEditor(context, days, state, editable) {
     ['مدة العمل', original.actual_in && original.actual_out ? minutes(original.worked_minutes) : '—'],
     ['الخصم المحفوظ', original.recorded ? money(original.deduction) : '—'],
   ];
-  if (original.late_minutes) results.push(['تأخير الوصول', minutes(original.late_minutes)],
-    ['التأخير بعد السماح المحتسب للخصم', minutes(original.chargeable_late_minutes)]);
+  if (original.late_minutes) {
+    results.push(['تأخير الوصول', minutes(original.late_minutes)],
+      ['السماح المطبق', minutes(original.grace_minutes)],
+      ['التأخير بعد السماح', minutes(original.late_after_grace_minutes)]);
+    if (original.chargeable_late_minutes !== original.late_after_grace_minutes) {
+      results.push(['التأخير المحتسب للخصم', minutes(original.chargeable_late_minutes)]);
+    }
+  }
   if (!editable) {
     return `${heading}${overview([
       ['الحالة', status], ['الحضور', context.escape(day.actual_in || '—')],
@@ -355,8 +374,9 @@ function employeeFields(context, employee, choices, month, settings) {
         ${choices.map((person) => option(context, person.id, person.name)).join('')}</select></label>`;
   return `${personField}<div class="attendance-form-grid">
     ${field(context, 'رقم الموظف', 'employee_code', 'text', employee?.employee_code, 'dir="ltr" maxlength="60" required')}
+    ${field(context, 'رقم البصمة (اختياري)', 'fingerprint_code', 'text', employee?.fingerprint_code, 'dir="ltr" maxlength="60"')}
     ${field(context, 'الراتب الشهري (ريال)', 'monthly_salary', 'number', employee?.monthly_salary, 'dir="ltr" min="0" step="0.01"')}
-    ${field(context, 'سريان الراتب من شهر', 'effective_month', 'month', month, 'required')}
+    ${field(context, 'سريان الإعدادات من شهر', 'effective_month', 'month', month, 'required')}
     ${payrollDaysField(context, employee?.payroll_days, `إعداد الشركة (${count.format(settings.effective_payroll_days)} يومًا)`)}
     ${field(context, 'سماح التأخير للموظف (دقيقة)', 'grace_minutes', 'number', employee?.grace_minutes_override,
       `dir="ltr" min="0" max="1439" step="1" placeholder="سماح الشركة ${settings.grace_minutes}"`)}
@@ -378,6 +398,7 @@ function employeeFields(context, employee, choices, month, settings) {
 
 async function saveEmployeeForm(context, companyId, employee, values) {
   const body = Object.fromEntries(values);
+  body.fingerprint_code = body.fingerprint_code.trim() || null;
   body.monthly_salary = body.monthly_salary === '' ? null : Number(body.monthly_salary);
   body.payroll_days = body.payroll_days ? Number(body.payroll_days) : null;
   body.grace_minutes = body.grace_minutes === '' ? null : Number(body.grace_minutes);
@@ -441,17 +462,27 @@ function editSettings(context, path, settings, month, refresh) {
 function importFile(context, company, refresh, person) {
   const path = pathFor(company.id);
   const query = person ? '?' + new URLSearchParams({ person_id: person.person_id }) : '';
-  const help = person ? `اختر ملف ${context.escape(person.name)}. تكفي أعمدة التاريخ ووقت الحضور ووقت الانصراف.`
-    : 'أضف الرقم الوظيفي أو اسم الموظف إلى أعمدة التاريخ ووقت الحضور ووقت الانصراف.';
+  const help = person ? `اختر ملف جهاز البصمة للموظف ${context.escape(person.name)} أو نزّل القالب بالأعمدة نفسها.`
+    : 'ارفع كشف بصمات واحدًا للموظفين. يستخدم النظام الرقم الوظيفي أو رقم البصمة المسجّل في بيانات الموظف. إذا اختلف رقم الجهاز عن الرقم الوظيفي، احفظه في خانة «رقم البصمة».';
+  const columns = '<p>أعمدة قالب البصمة هي «الإسم»، «رقم البصمه»، و«التاريخ والوقت». خصّص صفًا لكل بصمة واكتب التاريخ والوقت في خلية واحدة مثل <bdi dir="ltr">2026-11-25 08:30:00</bdi>.</p>';
+  const punchHelp = '<p class="muted">أول بصمة قبل <bdi dir="ltr">13:00</bdi> تُسجّل حضورًا، وآخر بصمة من <bdi dir="ltr">13:00</bdi> تُسجّل انصرافًا. البصمة الواحدة تُسجّل في الخانة الموافقة لوقتها.</p>';
+  const biometricTemplate = `${path}/template.xlsx${person ? query : '?format=biometric'}`;
+  const templates = download(context, 'تنزيل قالب جهاز البصمة', biometricTemplate) +
+    (person ? '' : download(context, 'قالب أوقات الحضور والانصراف المنفصلة', `${path}/template.xlsx`));
   formDialog(context, 'استيراد سجل الحضور', `<p>${help} تُحدّث الأوقات بحسب تاريخ كل صف.</p>
-    ${download(context, 'تنزيل قالب الاستيراد', `${path}/template.xlsx`)}
-    <label>ملف الحضور<input type="file" name="attendance" accept=".xlsx,.csv" required></label>
-    <p class="muted">الحد الأقصى 5 ميبيبايت. الصيغ المدعومة XLSX وCSV بترميز UTF-8.</p>`,
+    ${columns}
+    ${punchHelp}
+    <div class="attendance-row-actions">${templates}</div>
+    <label>ملف الحضور<input type="file" name="attendance" accept=".xls,.xlsx,.csv" required></label>
+    <p class="muted">الحد الأقصى 5 ميبيبايت. الصيغ المدعومة XLS وXLSX وCSV بترميز UTF-8.</p>`,
     'استيراد السجلات', async (values) => {
       const file = values.get('attendance');
       if (file.size > 5 * 1024 * 1024) throw new Error('حجم الملف أكبر من الحد المسموح.');
       const result = await context.api(`${path}/import${query}`, { method: 'POST', file });
-      return { message: `تمت معالجة ${count.format(result.imported)} صف. جديد ${count.format(result.created)}، معدّل ${count.format(result.updated)}، مطابق ${count.format(result.unchanged)}.` };
+      const unit = result.from ? 'سجل حضور' : 'صف';
+      const employees = result.employee_count == null ? '' : ` لعدد ${count.format(result.employee_count)} من الموظفين`;
+      return { from: result.from, to: result.to,
+        message: `تمت معالجة ${count.format(result.imported)} ${unit}${employees}. جديد ${count.format(result.created)}، معدّل ${count.format(result.updated)}، مطابق ${count.format(result.unchanged)}.` };
     }, refresh);
 }
 
@@ -565,7 +596,7 @@ export async function renderAttendance(context, companyId, initialPersonId) {
     });
   };
   if (!companyId) {
-    root.innerHTML = `<div class="page-heading"><h1>الحضور والرواتب</h1></div>
+    root.innerHTML = `${context.featureHeading('الحضور والرواتب', '', '', headingSymbols)}
       <section class="panel attendance-empty">${owners.length ? picker : '<p>أضف شركة من سجل الشركات لبدء إدارة الحضور.</p>'}</section>`;
     if (owners.length) attachCompanyPicker();
     return;
@@ -618,12 +649,25 @@ export async function renderAttendance(context, companyId, initialPersonId) {
     }
   };
   const reload = (personId, period) => load(personId, period).catch((error) => context.toast(error.message, 'error'));
+  const showImportedPeriod = ({ from, to }) => {
+    if (!root.isConnected) return;
+    if (!from || !to) return reload();
+    const daySpan = (Date.parse(to) - Date.parse(from)) / 86_400_000 + 1;
+    const period = daySpan <= 366 ? { from, to } : { month: to.slice(0, 7) };
+    const state = employeeStates.get(selectedPerson);
+    if (state) {
+      state.date = to;
+      state.tab = 'calendar';
+    }
+    return reload(selectedPerson, period);
+  };
 
   function draw(data) {
-    const { company, month, from, to, employees, person_options: choices, days, totals, settings } = data;
+    const { company, month, from, to, employees, person_options: choices, days, totals, settings,
+      payroll_cycle_days: payrollCycleDays } = data;
     const person = employees.find((item) => item.person_id === selectedPerson);
     const crossesMonths = from.slice(0, 7) !== to.slice(0, 7);
-    const period = { month, from, to, crossesMonths };
+    const period = { month, from, to, crossesMonths, payrollCycleDays };
     const periodQuery = new URLSearchParams({ from, to });
     const afterEnd = new Date(`${to}T00:00:00Z`);
     afterEnd.setUTCDate(afterEnd.getUTCDate() + 1);
@@ -641,13 +685,13 @@ export async function renderAttendance(context, companyId, initialPersonId) {
       pdfReportLink(context, `${path}/report.pdf?${periodQuery}`, 'معاينة وطباعة PDF') +
       download(context, 'تنزيل Excel', `${path}/report.xlsx?${periodQuery}`));
     const importButton = editable
-      ? action(context, 'استيراد Excel', 'upload', 'data-import-attendance', 'button secondary') : '';
+      ? action(context, 'استيراد حضور الموظفين', 'upload', 'data-import-attendance', 'button secondary') : '';
     const add = editable
       ? action(context, 'إضافة موظف', 'plus', 'data-add-employee', 'button primary') : '';
     const editPolicy = editable
       ? action(context, 'تعديل الإعدادات', 'pencil', 'data-attendance-settings', 'button secondary') : '';
     const restDays = settings.rest_days.map((day) => weekdays[day]).join('، ') || 'بلا أيام راحة عامة';
-    const policyMonth = calendarMonth.format(new Date(`${month}-01T00:00:00Z`));
+    const policyMonth = payrollMonthLabel(month);
     const policy = `<section class="panel attendance-policy" aria-label="إعدادات الحضور والانصراف">
       <div><h2>إعدادات الحضور والانصراف</h2><p>${policyMonth} · الراحة الأسبوعية ${restDays} · سماح التأخير ${count.format(settings.grace_minutes)} دقيقة
         ${settings.scheduled_in ? ` · الدوام الافتراضي ${range(settings.scheduled_in, settings.scheduled_out)}` : ''}
@@ -655,15 +699,15 @@ export async function renderAttendance(context, companyId, initialPersonId) {
       ${editPolicy}</section>`;
     const summary = overview([
       ['الموظفون', count.format(totals.employee_count)], ['أيام الدوام', count.format(totals.work_days)],
-      ['أيام الغياب', count.format(totals.absent_days)], ...payrollStats(totals),
+      ['أيام الغياب', count.format(totals.absent_days)], lateAfterGraceStat(totals), ...payrollStats(totals),
     ], 'إجمالي الشركة');
     const companySummary = `<details class="panel attendance-panel attendance-company-summary"><summary>ملخص الشركة للفترة</summary>
       ${summary}${overtimeNote(totals)}${totals.missing_salary_count > 0 ?
         `<p class="attendance-panel-note">الراتب غير محدد لعدد ${count.format(totals.missing_salary_count)} من الموظفين في جزء من الفترة أو كلها.</p>` : ''}
-      ${partialMonth && employees.length ? '<p class="attendance-panel-note">يُحسب الأجر في الشهر الجزئي بنسبة الأيام المختارة من ذلك الشهر.</p>' : ''}</details>`;
-    root.innerHTML = `<div class="attendance-page">${companyLink}<div class="page-heading">
-      <div><h1>الحضور والرواتب</h1><p><bdi>${context.escape(company.name)}</bdi></p></div>
-      <div class="record-heading-actions">${importButton}${report}</div></div>
+      ${partialMonth && !payrollCycleDays && employees.length ? '<p class="attendance-panel-note">يُحسب الأجر في الشهر الجزئي بنسبة الأيام المختارة من ذلك الشهر.</p>' : ''}</details>`;
+    const headingActions = `<div class="record-heading-actions">${importButton}${report}</div>`;
+    const heading = context.featureHeading('الحضور والرواتب', `<bdi>${context.escape(company.name)}</bdi>`, headingActions, headingSymbols);
+    root.innerHTML = `<div class="attendance-page">${companyLink}${heading}
       <div class="panel attendance-toolbar">${picker}
       <form class="attendance-period" data-attendance-period>
         ${field(context, 'من تاريخ', 'from', 'date', from, 'required')}
@@ -729,7 +773,7 @@ export async function renderAttendance(context, companyId, initialPersonId) {
     root.querySelector('[data-attendance-settings]').addEventListener('click', () => {
       editSettings(context, path, settings, month, () => reload());
     });
-    root.querySelector('[data-import-attendance]').addEventListener('click', () => importFile(context, company, () => reload()));
+    root.querySelector('[data-import-attendance]').addEventListener('click', () => importFile(context, company, showImportedPeriod));
     root.querySelector('[data-add-employee]').addEventListener('click', () => {
       if (choices.length) editEmployee(context, company.id, null, choices, month, settings,
         (personId) => context.go(profileRoute(company.id, personId)));
@@ -737,7 +781,9 @@ export async function renderAttendance(context, companyId, initialPersonId) {
         ? '<a class="button secondary" href="#people/new">إضافة سجل فرد</a>' : ''}`);
     });
     if (!person) return;
-    root.querySelector('[data-import-person]').addEventListener('click', () => importFile(context, company, () => reload(), person));
+    root.querySelector('[data-import-person]').addEventListener('click', () => importFile(context, company, (result) => {
+      if (selectedPerson === person.person_id) return showImportedPeriod(result);
+    }, person));
     const termsForm = root.querySelector('[data-attendance-terms]');
     enableEditedWeekday(termsForm);
     bindPayrollPreview(termsForm);
@@ -789,23 +835,31 @@ export async function renderAttendance(context, companyId, initialPersonId) {
   };
 }
 
-function payrollBreakdown({ summary, payroll_periods: periods = [] }) {
+function payrollBreakdown({ summary, payroll_periods: periods = [] }, payrollCycleDays) {
   const negative = summary.net < 0;
   const dividesByOne = periods.some(({ payroll_days }) => payroll_days === 1);
   const components = overview([
-    ['خصم تلقائي', money(summary.automatic_deduction)],
+    ['خصم التأخير بعد السماح', money(summary.late_deduction)],
+    ['خصم الغياب والإجازة دون أجر', money(summary.automatic_deduction - summary.late_deduction)],
     ['خصم إضافي', money(summary.manual_deduction)],
     ['فرق الخصم المعتمد', money(summary.override_adjustment)],
     ['أيام الغياب', count.format(summary.absent_days)],
   ], 'مكونات الخصم');
-  const rows = periods.map(({ month, payroll_days, daily_wage }) => {
+  const rows = periods.map(({ month, payroll_days, covered_days, calendar_days, monthly_salary, gross, daily_wage }) => {
     const monthLabel = calendarMonth.format(new Date(`${month}-01T00:00:00Z`));
-    return `<tr><th scope="row">${monthLabel}</th><td>${count.format(payroll_days)}</td><td><bdi>${money(daily_wage)}</bdi></td></tr>`;
+    return `<tr><th scope="row">${monthLabel}</th>
+      <td>${count.format(covered_days)} من ${count.format(payrollCycleDays ?? calendar_days)}</td>
+      <td><bdi>${money(monthly_salary)}</bdi></td><td><bdi>${money(gross)}</bdi></td>
+      <td><bdi>${money(daily_wage)}</bdi><small>القسمة على ${count.format(payroll_days)} يومًا</small></td></tr>`;
   }).join('');
+  const columns = ['الشهر', payrollCycleDays ? 'الأيام من الدورة' : 'الأيام من الشهر',
+    'الراتب الشهري', 'الأجر قبل الخصم للفترة', 'أجر اليوم للخصم'];
   return `<div class="attendance-payroll-breakdown">
+    ${overview(payrollStats(summary), 'حساب صافي الفترة')}
+    ${summary.missing_salary_count ? '<p class="attendance-panel-note">الراتب الشهري ناقص في شهر من الفترة المختارة.</p>' : ''}
     ${negative ? `<p class="attendance-payroll-alert">الخصومات تتجاوز أجر الفترة بمقدار <bdi>${money(-summary.net)}</bdi>.</p>` : ''}
     ${dividesByOne ? '<p class="attendance-payroll-alert">قسمة الراتب الشهري على يوم واحد تجعل أجر اليوم يساوي راتب شهر كامل.</p>' : ''}
-    ${components}${rows ? table(['الشهر', 'عدد أيام قسمة الراتب', 'أجر اليوم'], rows, 'أساس احتساب أجر اليوم') : ''}
+    ${components}${rows ? table(columns, rows, 'حساب أجر الفترة حسب الشهر') : ''}
   </div>`;
 }
 
@@ -827,17 +881,21 @@ function profileEmployeeDetails(context, person, editable, month, settings) {
     const times = works ? range(shift?.scheduled_in ?? person.effective_scheduled_in, shift?.scheduled_out ?? person.effective_scheduled_out) : '—';
     return `<tr><th scope="row">${name}</th><td>${works ? 'دوام' : 'راحة'}</td><td>${times}</td></tr>`;
   }).join('');
-  return `<p class="attendance-panel-note">الإعدادات السارية في ${calendarMonth.format(new Date(`${month}-01T00:00:00Z`))}</p>
+  return `<p class="attendance-panel-note">الإعدادات السارية في ${payrollMonthLabel(month)}</p>
     ${monthlyDetails}${table(['اليوم', 'الحالة', 'ساعات الدوام'], rows, 'الدوام الأسبوعي')}`;
 }
 
 function personSection(context, person, days, editable, path, period, state, today, settings, navigation) {
-  const { month, from, to, crossesMonths } = period;
+  const { month, from, to, payrollCycleDays } = period;
+  const graceValues = new Set(days.filter((day) => day.expected_in).map((day) => day.grace_minutes));
+  const grace = graceValues.values().next().value ?? person.grace_minutes;
+  const graceLabel = graceValues.size > 1 ? 'سماح التأخير حسب إعدادات كل يوم' : `سماح التأخير ${count.format(grace)} دقيقة`;
   const query = new URLSearchParams({ from, to, person_id: person.person_id });
   const reports = pdfReportLink(context, `${path}/report.pdf?${query}`, 'معاينة وطباعة PDF') +
     download(context, 'تنزيل Excel', `${path}/report.xlsx?${query}`);
   const { summary } = person;
   const metrics = overview([
+    lateAfterGraceStat(summary),
     ...payrollStats(summary),
     ['إجازة مدفوعة', count.format(summary.paid_leave_days)], ['إجازة دون أجر', count.format(summary.unpaid_leave_days)],
     ['أيام الراحة', count.format(summary.off_days)], ['أيام غير مسجلة', count.format(summary.unrecorded_days)],
@@ -845,14 +903,17 @@ function personSection(context, person, days, editable, path, period, state, tod
   ], 'ملخص أيام الموظف');
   const tabs = [
     ['calendar', 'التقويم', `${attendanceCalendar(context, days, period, state, today, editable)}
-      <div class="panel-header"><h3>ملخص الموظف للفترة</h3></div>${metrics}${overtimeNote(summary)}`],
-    ['deductions', 'تفاصيل الخصومات وأجر اليوم', payrollBreakdown(person)],
+      <div class="panel-header"><h3>ملخص الموظف للفترة</h3>
+        ${payrollCycleDays ? `<p>دورة رواتب شهرية كاملة · ${count.format(payrollCycleDays)} يومًا</p>` : ''}</div>
+      ${metrics}${overtimeNote(summary)}`],
+    ['deductions', 'حساب الراتب والخصومات', payrollBreakdown(person, payrollCycleDays)],
     ['details', 'بيانات الموظف والدوام الأسبوعي', profileEmployeeDetails(context, person, editable, month, settings)],
     ['history', 'سجل شروط الراتب والدوام', salaryHistory(context, person.salary_terms || [], editable)],
   ];
   return `<section class="panel attendance-panel attendance-person" aria-labelledby="attendance-profile-name" data-person-detail tabindex="-1">
     <div class="panel-header attendance-person-heading"><div><h2 id="attendance-profile-name"><bdi>${context.escape(person.name)}</bdi></h2>
-      <p>رقم الموظف <bdi>${context.escape(person.employee_code)}</bdi>${crossesMonths ? '' : ` · سماح التأخير ${count.format(person.grace_minutes)} دقيقة`}</p></div>
+      <p>رقم الموظف <bdi>${context.escape(person.employee_code)}</bdi>
+        ${person.fingerprint_code ? `· رقم البصمة <bdi>${context.escape(person.fingerprint_code)}</bdi>` : ''} · ${graceLabel}</p></div>
       <div class="attendance-row-actions">${editable ? action(context, 'استيراد بصمات الموظف', 'upload', 'data-import-person', 'button secondary') : ''}
         ${actionsMenu(context, 'تقارير الموظف', 'file', reports)}</div></div>
     ${navigation}${profileTabs(tabs, state.tab)}</section>`;
@@ -864,11 +925,12 @@ function salaryHistory(context, terms, editable) {
   if (editable) columns.push('الإجراءات');
   const rows = terms.map((term) => {
     const month = context.escape(term.effective_month);
+    const hijri = formatHijriMonthRange(term.effective_month);
     const actions = editable ? `<td><div class="attendance-row-actions">
       ${action(context, 'تعديل', 'pencil', `data-salary-term="${month}"`)}
       ${action(context, 'حذف', 'trash', `data-delete-salary="${month}"`, 'record-text-button record-delete')}
     </div></td>` : '';
-    return `<tr><th scope="row"><bdi dir="ltr">${month}</bdi></th><td><bdi>${money(term.monthly_salary)}</bdi></td>
+    return `<tr><th scope="row"><bdi dir="ltr">${month}</bdi>${hijri ? `<small>${context.escape(hijri)}</small>` : ''}</th><td><bdi>${money(term.monthly_salary)}</bdi></td>
       <td>${count.format(term.effective_payroll_days)}</td><td>${range(term.scheduled_in, term.scheduled_out)}</td><td>${term.grace_minutes}</td>${actions}</tr>`;
   }).join('');
   return table(columns, rows, 'سجل شروط الراتب والدوام');

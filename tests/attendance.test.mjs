@@ -5,6 +5,7 @@ import { readAttendanceWorkbook, writeAttendanceWorkbook } from '../yanmu/format
 import { buildReport } from '../yanmu/reports/pdf.mjs';
 import { Store } from '../yanmu/db/store.mjs';
 import { Client, fixtures } from './helpers.mjs';
+import { biometricXls } from './fixtures/biometric-xls.mjs';
 
 const permissions = new Set(['owners:view', 'attendance:view', 'attendance:edit', 'users:admin']);
 
@@ -72,6 +73,30 @@ test('attendance calculates daily deductions, keeps effective salary periods, an
   assert.deepEqual(attendance.listAudit(new Set(['users:admin', 'owners:view'])), []);
 });
 
+test('attendance fingerprint numbers are optional, unique per company, and independent of salary terms', (t) => {
+  const { attendance, company, otherCompany, first, second } = setup(t);
+  const month = '2026-10';
+  const employee = { effective_month: month, person_id: first.id, employee_code: '001', fingerprint_code: ' FP-٠١ ' };
+  const added = attendance.saveEmployee(company, employee, 'admin', permissions);
+  assert.equal(added.fingerprint_code, 'FP-01');
+  assert.equal(attendance.saveEmployee(otherCompany, employee, 'admin', permissions).fingerprint_code, 'FP-01');
+  assert.throws(() => attendance.saveEmployee(company, { ...employee, person_id: second.id,
+    employee_code: '002', fingerprint_code: 'fp-01' }, 'admin', permissions), { status: 409 });
+  const other = attendance.saveEmployee(company, { ...employee, person_id: second.id, employee_code: '002',
+    fingerprint_code: '001' }, 'admin', permissions);
+  assert.equal(other.fingerprint_code, added.employee_code);
+  assert.throws(() => attendance.saveEmployee(company, { fingerprint_code: 123 }, 'admin', permissions, first.id), { status: 400 });
+
+  const getSaved = () => attendance.list(company, { month }, permissions).employees.find(({ person_id }) => person_id === first.id);
+  const { salary_terms: terms } = getSaved();
+  attendance.saveEmployee(company, { effective_month: '2026-11', employee_code: '003' }, 'admin', permissions, first.id);
+  assert.equal(getSaved().fingerprint_code, 'FP-01');
+  attendance.saveEmployee(company, { effective_month: '2026-11', fingerprint_code: null }, 'admin', permissions, first.id);
+  assert.equal(getSaved().fingerprint_code, null);
+  assert.deepEqual(getSaved().salary_terms, terms);
+  assert.deepEqual(attendance.listAudit(permissions)[0].changed_fields, ['fingerprint_code']);
+});
+
 test('actual punches correct previously absent days and recalculate the salary', (t) => {
   const { attendance, company, first } = setup(t);
   const month = '2026-10';
@@ -128,7 +153,7 @@ test('attendance deducts arrival lateness and reports time after the shift separ
     { date: '2026-10-14', actual_in: '01:00', actual_out: '06:00' },
   ];
   attendance.saveDays(company, first.id, { days: logs }, 'admin', permissions);
-  const { days, totals } = attendance.list(company, { month, person_id: first.id }, permissions);
+  const { days, totals, employees } = attendance.list(company, { month, person_id: first.id }, permissions);
   const workdays = days.filter(({ recorded }) => recorded);
   assert.deepEqual(workdays.map(({ late_minutes, chargeable_late_minutes, worked_minutes, overtime_minutes, automatic_deduction }) =>
     [late_minutes, chargeable_late_minutes, worked_minutes, overtime_minutes, automatic_deduction]), [
@@ -141,11 +166,19 @@ test('attendance deducts arrival lateness and reports time after the shift separ
     [180, 165, 300, 0, 34.38],
   ]);
   assert.equal(workdays[2].incomplete, true);
+  assert.deepEqual(workdays.map(({ grace_minutes }) => grace_minutes), Array(logs.length).fill(15));
+  assert.equal(workdays[4].late_after_grace_minutes, 705);
+  assert.equal(employees[0].summary.late_after_grace_minutes, 935);
+  assert.equal(totals.late_after_grace_minutes, 935);
+  const scoped = attendance.list(company, { from: '2026-10-06', to: '2026-10-08', person_id: first.id }, permissions);
+  assert.equal(scoped.totals.late_after_grace_minutes, 740);
   assert.deepEqual([totals.worked_minutes, totals.overtime_minutes, totals.deduction, totals.net],
     [2280, 690, 147.12, 2852.88]);
 
   const { tables } = attendance.pdfReport(company, { month, person_id: first.id }, permissions).sections[0];
   assert.match(tables[1].title, /إجمالي الوقت الإضافي بعد الدوام 11 س 30 د/);
+  const totalLateColumn = tables[1].columns.findIndex(({ label }) => label === 'إجمالي التأخير بعد السماح (د)');
+  assert.equal(tables[1].rows[0][totalLateColumn], 935);
   assert.ok(!tables.at(-1).columns.some(({ label }) => label.includes('إضافي')));
   const [{ cells: columns }] = readAttendanceWorkbook(attendance.exportReport(company, { month, person_id: first.id }, permissions).data).records;
   assert.ok(!columns.some((label) => label.includes('الوقت الإضافي')));
@@ -183,6 +216,136 @@ test('attendance imports Excel serial dates and times, rolls back invalid rows, 
   assert.ok(records.slice(1).every(({ cells }) => cells[0] === '001'));
   const combined = attendance.exportReport(company, { month: '2026-10' }, permissions);
   assert.equal(readAttendanceWorkbook(combined.data).records.length, 63);
+});
+
+test('employee device exports group punches into daily attendance and departure', (t) => {
+  const { attendance, company, first, second } = setup(t);
+  const month = '2026-10';
+  attendance.saveEmployee(company, { person_id: first.id, employee_code: '001', effective_month: month }, 'admin', permissions);
+  attendance.saveEmployee(company, { person_id: second.id, employee_code: '002', effective_month: month }, 'admin', permissions);
+  attendance.saveDay(company, first.id, `${month}-09`, { actual_out: '16:00', notes: 'مراجعة سابقة' }, 'admin', permissions);
+  const labels = ['الإسم', 'رقم البصمه', 'التاريخ والوقت'];
+  const serial = (day, hour, minute = 0, second = 0) =>
+    (Date.UTC(2026, 9, day, hour, minute, second) - Date.UTC(1899, 11, 30)) / 86_400_000;
+  const deviceRow = (stamp, name = first.name, id = 'جهاز-20') => [name, id, stamp];
+  const rows = [serial(5, 17), serial(5, 9), serial(5, 8, 15), serial(5, 18, 5), serial(5, 8, 15),
+    serial(6, 12, 59, 59), serial(7, 15, 32), serial(8, 13), serial(9, 8, 20)].map((value) => deviceRow(value));
+  const file = biometricXls(rows, labels);
+  assert.throws(() => attendance.importFile(company, file, 'admin', permissions), { status: 400 });
+  const results = attendance.importFile(company, file, 'admin', permissions, first.id);
+  assert.deepEqual([results.imported, results.created, results.updated, results.unchanged], [5, 4, 1, 0]);
+  assert.deepEqual([results.from, results.to], [`${month}-05`, `${month}-09`]);
+  const profile = () => attendance.list(company, { month, person_id: first.id }, permissions);
+  const days = profile().days.filter(({ recorded }) => recorded);
+  assert.deepEqual(days.map(({ actual_in, actual_out, incomplete }) => [actual_in, actual_out, incomplete]), [
+    ['08:15', '18:05', false], ['12:59', null, true], [null, '15:32', true], [null, '13:00', true], ['08:20', '16:00', false],
+  ]);
+  assert.equal(days.at(-1).notes, 'مراجعة سابقة');
+  const retry = attendance.importFile(company, file, 'admin', permissions, first.id);
+  assert.deepEqual([retry.created, retry.updated, retry.unchanged], [0, 0, 5]);
+
+  const mixed = biometricXls([deviceRow(serial(10, 9)), deviceRow(serial(10, 18), second.name, 'جهاز-21')], labels);
+  assert.throws(() => attendance.importFile(company, mixed, 'admin', permissions, first.id), { status: 400 });
+  const invalid = biometricXls([deviceRow(serial(10, 9)), deviceRow('وقت غير صالح')], labels);
+  assert.throws(() => attendance.importFile(company, invalid, 'admin', permissions, first.id), { status: 400 });
+  assert.throws(() => attendance.importFile(company, file.subarray(0, 900), 'admin', permissions, first.id), { status: 400 });
+  assert.equal(profile().days[9].recorded, false);
+  assert.equal(attendance.list(company, { month, person_id: second.id }, permissions).days.some(({ recorded }) => recorded), false);
+});
+
+test('the employee template matches the device export and accepts combined timestamps', async (t) => {
+  const { admin, origin } = await fixtures(t);
+  const [company] = await admin.request('owners');
+  const base = `owners/${company.id}/attendance`;
+  const { person_options: [person] } = await admin.request(base);
+  await admin.add(`${base}/employees`, { person_id: person.id, employee_code: 'EMP-01', effective_month: '2026-11' });
+  const scope = new URLSearchParams({ person_id: person.id });
+  const template = await admin.fetch(`${base}/template.xlsx?${scope}`);
+  assert.equal(template.status, 200);
+  const { records: [header] } = readAttendanceWorkbook(Buffer.from(await template.arrayBuffer()));
+  const labels = Array.from(header.cells, (value) => value ?? '');
+  assert.deepEqual(labels, ['الإسم', 'رقم البصمه', 'التاريخ والوقت', '', '', 'الرقم', '', 'رقم الكارت']);
+  await admin.request(`${base}/template.xlsx?person_id=absent-employee`, { status: 404 });
+
+  const serial = (Date.UTC(2026, 10, 25, 8, 45) - Date.UTC(1899, 11, 30)) / 86_400_000;
+  const workbook = writeAttendanceWorkbook([{ name: 'Sheet 1', columns: labels.map((label) => ({ label })), rows: [
+    [person.name, '0042', serial, null, null, 1, null, '0009'],
+    [person.name, '0042', '25/11/2026 04:20:30 PM', null, null, 2, null, '0009'],
+    [person.name, '0042', '2026-11-26 13:00:00'],
+  ] }]);
+  const upload = (suffix, file, type) => fetch(`${origin}/api/${base}/import${suffix}`, {
+    method: 'POST', headers: { cookie: admin.cookie, 'x-csrf-token': admin.csrf, 'content-type': type }, body: file,
+  });
+  const mime = template.headers.get('content-type');
+  const bulk = await upload('', workbook, mime);
+  assert.equal(bulk.status, 400);
+  const saved = await upload(`?${scope}`, workbook, mime);
+  assert.equal(saved.status, 200);
+  assert.deepEqual(await saved.json(), { imported: 2, created: 2, updated: 0, unchanged: 0, from: '2026-11-25', to: '2026-11-26' });
+  const csv = Buffer.from(`الإسم,رقم البصمه,التاريخ والوقت\n${person.name},0042,27/11/2026 08:30\n`);
+  const csvSaved = await upload(`?${scope}`, csv, 'text/csv');
+  assert.equal(csvSaved.status, 200);
+  const { days } = await admin.request(`${base}?${scope}&from=2026-11-25&to=2026-11-27`);
+  assert.deepEqual(days.map(({ actual_in, actual_out }) => [actual_in, actual_out]), [
+    ['08:45', '16:20'], [null, '13:00'], ['08:30', null],
+  ]);
+
+  const bulkTemplate = await admin.fetch(`${base}/template.xlsx?format=biometric`);
+  assert.equal(bulkTemplate.status, 200);
+  const { records: [bulkHeader] } = readAttendanceWorkbook(Buffer.from(await bulkTemplate.arrayBuffer()));
+  assert.deepEqual(Array.from(bulkHeader.cells, (value) => value ?? ''), [...labels, 'الرقم الوظيفي']);
+  await admin.request(`${base}/employees/${person.id}`, { method: 'PATCH', body: { fingerprint_code: '0042' } });
+  const bulkSaved = await upload('', workbook, mime);
+  assert.equal(bulkSaved.status, 200);
+  assert.deepEqual(await bulkSaved.json(), {
+    imported: 2, created: 0, updated: 0, unchanged: 2, from: '2026-11-25', to: '2026-11-26', employee_count: 1,
+  });
+});
+
+test('a company biometric file matches employee or fingerprint numbers without mixing employees or partially importing errors', (t) => {
+  const { attendance, company, otherCompany, first, second } = setup(t);
+  const month = '2026-11';
+  attendance.saveEmployee(company, { person_id: first.id, employee_code: '0042', fingerprint_code: 'BP-42',
+    effective_month: month }, 'admin', permissions);
+  attendance.saveEmployee(company, { person_id: second.id, employee_code: '0007', fingerprint_code: '0042',
+    effective_month: month }, 'admin', permissions);
+  attendance.saveEmployee(otherCompany, { person_id: first.id, employee_code: 'OTHER', effective_month: month }, 'admin', permissions);
+  const labels = ['الإسم', 'رقم البصمه', 'التاريخ والوقت', 'الرقم الوظيفي'];
+  const load = (rows) => attendance.importFile(company, biometricXls(rows, labels), 'admin', permissions);
+  const day = `${month}-04`;
+  const valid = [
+    [first.name, ' bp-42 ', `${day} 18:20`],
+    [null, 42, `${day} 08:40`, '٠٠٠٧'],
+    [null, 7, `${day} 16:45`],
+    [null, null, `${day} 09:05`, '0042'],
+    [first.name, 'BP-42', `${day} 09:10`],
+  ];
+  assert.deepEqual(load(valid), {
+    imported: 2, created: 2, updated: 0, unchanged: 0, from: day, to: day, employee_count: 2,
+  });
+  assert.equal(load(valid).unchanged, 2);
+  const recorded = (person) => attendance.list(company, { month, person_id: person.id }, permissions).days.filter((entry) => entry.recorded);
+  assert.deepEqual(recorded(first).map(({ actual_in, actual_out }) => [actual_in, actual_out]), [['09:05', '18:20']]);
+  assert.deepEqual(recorded(second).map(({ actual_in, actual_out }) => [actual_in, actual_out]), [['08:40', '16:45']]);
+
+  const nextDay = `${month}-05`;
+  const invalidRows = [
+    { row: [null, 42, `${nextDay} 10:00`], message: /يطابق أكثر من موظف/ },
+    { row: [first.name, null, `${nextDay} 10:00`], message: /أدخل الرقم/ },
+    { row: [null, null, `${nextDay} 10:00`, 'OTHER'], message: /غير مسجل/ },
+    { row: [null, 'BP-42', `${nextDay} 10:00`, '0007'], message: /يشير إلى موظف آخر/ },
+    { row: [null, 7, 'bad-date'], message: /تاريخ البصمة/ },
+  ];
+  for (const { row, message } of invalidRows) {
+    assert.throws(() => load([[null, 'BP-42', `${nextDay} 09:00`], row]),
+      (error) => error.status === 400 && message.test(error.fields.row_3));
+  }
+  assert.equal(recorded(first).length, 1);
+  assert.equal(recorded(second).length, 1);
+
+  const csv = Buffer.from(`رقم البصمة,التاريخ والوقت\nBP-42,${nextDay} 12:59\n7,${nextDay} 13:00\n`);
+  assert.equal(attendance.importFile(company, csv, 'admin', permissions).employee_count, 2);
+  assert.deepEqual([recorded(first).at(-1).actual_in, recorded(second).at(-1).actual_out], ['12:59', '13:00']);
 });
 
 test('weekday shifts and daily grace apply consistently to imported logs, batch edits and one-page PDFs', async (t) => {
@@ -240,9 +403,18 @@ test('weekday shifts and daily grace apply consistently to imported logs, batch 
   const { columns, rows } = employeePdf.sections[0].tables.at(-1);
   const pdfLabels = columns.map(({ label }) => label);
   assert.deepEqual(reportCalendarRows(pdfLabels, rows), expectedCalendar);
+  assert.ok(!workbookLabels.includes('التاريخ الهجري'));
+  assert.equal(rows[0][pdfLabels.indexOf('التاريخ الهجري')], '20/04/1448');
+  assert.match(employeePdf.subtitle, /20\/04\/1448 هـ إلى 20\/05\/1448 هـ/);
   assert.ok(!pdfLabels.some((label) => label.includes('مقرر')));
   assert.equal(pageCount(await buildReport(employeePdf)), 1);
-  assert.equal(pageCount(await buildReport(attendance.pdfReport(company, { month }, permissions))), 3);
+  const companyPdf = attendance.pdfReport(company, { month }, permissions);
+  const [companySummary] = companyPdf.sections[0].tables;
+  const totalLateColumn = companySummary.columns.findIndex(({ label }) => label === 'إجمالي التأخير بعد السماح (د)');
+  assert.equal(companySummary.rows.find((row) => row[1] === '001')[totalLateColumn], 10);
+  assert.equal(companySummary.rows.find((row) => row[1] === '002')[totalLateColumn], 0);
+  assert.equal(companySummary.rows.at(-1)[totalLateColumn], 10);
+  assert.equal(pageCount(await buildReport(companyPdf)), 3);
   assert.throws(() => attendance.pdfReport(company, scoped, new Set(['owners:view'])), { status: 403 });
 });
 
@@ -334,6 +506,7 @@ test('attendance ranges clip days and exports and use the payroll terms of each 
 
   const summary = result.employees.find(({ person_id }) => person_id === first.id).summary;
   assert.deepEqual([summary.work_days, summary.absent_days, summary.paid_leave_days, summary.off_days], [2, 1, 0, 1]);
+  assert.deepEqual([summary.late_deduction, summary.automatic_deduction, result.totals.late_deduction], [6.25, 206.25, 6.25]);
   assert.deepEqual([summary.gross, summary.deduction, summary.net], [593.55, 206.25, 387.3]);
   assert.deepEqual([result.totals.employee_count, result.totals.gross, result.totals.deduction, result.totals.net],
     [2, 1206.88, 206.25, 1000.63]);
@@ -365,6 +538,50 @@ test('attendance ranges clip days and exports and use the payroll terms of each 
   }
 });
 
+test('cross-month payroll cycles pay one monthly salary and weight terms by their effective days', (t) => {
+  const { attendance, company, first, second } = setup(t);
+  const october = '2026-10';
+  const november = '2026-11';
+  attendance.saveSettings(company, { effective_month: october, scheduled_in: '10:00', scheduled_out: '19:00',
+    grace_minutes: 15, payroll_days: 30 }, 'admin', permissions);
+  attendance.saveSettings(company, { effective_month: november, scheduled_in: '09:00', scheduled_out: '17:00',
+    grace_minutes: 20, payroll_days: 25 }, 'admin', permissions);
+  attendance.saveEmployee(company, { person_id: first.id, employee_code: '411', effective_month: october,
+    monthly_salary: 1500 }, 'admin', permissions);
+  attendance.saveEmployee(company, { person_id: second.id, employee_code: '412', effective_month: october,
+    monthly_salary: 1500 }, 'admin', permissions);
+  attendance.saveEmployee(company, { effective_month: november, monthly_salary: 1800 }, 'admin', permissions, second.id);
+  attendance.saveDays(company, first.id, { days: [
+    { date: '2026-10-31', actual_in: '10:17', actual_out: '19:00' },
+    { date: '2026-11-24', actual_in: '09:35', actual_out: '17:00' },
+  ] }, 'admin', permissions);
+
+  const query = { from: '2026-10-26', to: '2026-11-24', person_id: first.id };
+  const result = attendance.list(company, query, permissions);
+  assert.equal(result.payroll_cycle_days, 30);
+  assert.equal(result.days.length, 30);
+  assert.deepEqual(result.days.filter(({ recorded }) => recorded).map(({ expected_in, grace_minutes, deduction }) =>
+    [expected_in, grace_minutes, deduction]), [['10:00', 15, 0.19], ['09:00', 20, 1.88]]);
+  const fixed = result.employees.find(({ person_id }) => person_id === first.id);
+  assert.deepEqual([fixed.summary.gross, fixed.summary.deduction, fixed.summary.net], [1500, 2.07, 1497.93]);
+  assert.deepEqual(fixed.payroll_periods.map(({ gross }) => gross), [300, 1200]);
+  assert.equal(result.employees.find(({ person_id }) => person_id === second.id).summary.gross, 1740);
+  assert.equal(result.totals.gross, 3240);
+
+  const monthly = attendance.list(company, { ...query, from: '2026-10-25' }, permissions);
+  assert.equal(monthly.payroll_cycle_days, 31);
+  assert.deepEqual(monthly.employees.find(({ person_id }) => person_id === first.id).payroll_periods.map(({ gross }) => gross),
+    [338.71, 1161.29]);
+  assert.equal(monthly.employees.find(({ person_id }) => person_id === second.id).summary.gross, 1732.26);
+  const shortMonth = attendance.list(company, { ...query, from: '2027-01-31', to: '2027-02-28' }, permissions);
+  assert.equal(shortMonth.payroll_cycle_days, 29);
+  assert.equal(shortMonth.employees.find(({ person_id }) => person_id === first.id).summary.gross, 1500);
+
+  const pdf = attendance.pdfReport(company, query, permissions);
+  assert.match(pdf.subtitle, /دورة رواتب شهرية \(30 يومًا\)/);
+  assert.deepEqual(pdf.sections[0].tables[0].rows[0], ['1,500.00', '2.07', '0.00', '0.00', '2.07', '1,497.93']);
+});
+
 test('attendance defaults to 30 payroll days and respects effective overrides', (t) => {
   const { attendance, company, first, second } = setup(t);
   const october = '2026-10';
@@ -389,12 +606,12 @@ test('attendance defaults to 30 payroll days and respects effective overrides', 
   const firstView = result.employees.find(({ person_id }) => person_id === first.id);
   const secondView = result.employees.find(({ person_id }) => person_id === second.id);
   assert.deepEqual(firstView.payroll_periods, [
-    { month: october, payroll_days: 30, daily_wage: 50 },
-    { month: november, payroll_days: 1, daily_wage: 1500 },
+    { month: october, payroll_days: 30, covered_days: 1, calendar_days: 31, monthly_salary: 1500, gross: 48.39, daily_wage: 50 },
+    { month: november, payroll_days: 1, covered_days: 1, calendar_days: 30, monthly_salary: 1500, gross: 50, daily_wage: 1500 },
   ]);
   assert.deepEqual(secondView.payroll_periods, [
-    { month: october, payroll_days: 30, daily_wage: null },
-    { month: november, payroll_days: 25, daily_wage: 60 },
+    { month: october, payroll_days: 30, covered_days: 1, calendar_days: 31, monthly_salary: null, gross: null, daily_wage: null },
+    { month: november, payroll_days: 25, covered_days: 1, calendar_days: 30, monthly_salary: 1500, gross: 50, daily_wage: 60 },
   ]);
   assert.deepEqual(result.days.map(({ deduction }) => deduction), [50, 1500]);
   assert.deepEqual([firstView.summary.gross, firstView.summary.deduction, firstView.summary.net], [98.39, 1550, -1451.61]);
@@ -439,6 +656,7 @@ test('upgrading keeps the configured weekdays, grace and shifts of existing empl
   const attendance = new Attendance(store);
   attendance.saveSettings(company, { effective_month: '2026-10', rest_days: [5, 6], grace_minutes: 12 }, 'admin', permissions);
   const migrated = attendance.list(company, { month: '2026-10', person_id: person }, permissions);
+  assert.equal(migrated.employees[0].fingerprint_code, null);
   assert.deepEqual(migrated.employees[0].workdays, [1, 3, 6]);
   assert.deepEqual(migrated.employees[0].weekday_schedule, shift);
   assert.equal(migrated.employees[0].grace_minutes_override, 0);

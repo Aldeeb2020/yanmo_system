@@ -2,6 +2,7 @@ import { dayValue, mobileNumber, normalizeDigits } from '../../shared/domain.mjs
 import { validation } from '../../shared/input.mjs';
 
 export const carDocumentCategories = ['insurance', 'inspection', 'registration'];
+export const personDocumentCategories = { expat: 'residency', saudi: 'national_id' };
 export const sensitiveRecordFields = ['doc_number', 'bank_account', 'iban'];
 export const companyFields = ['cr_number', 'unified_number', 'legal_form', 'activity', 'city', 'address', 'phone', 'email'];
 const companyLegalForms = [
@@ -54,12 +55,6 @@ export function cleanRecord(kind, payload, prior, permitsSensitive, today, allow
     return value;
   }
 
-  function selected(key, options) {
-    const value = content(key, { max: 30 });
-    if (value !== null && !options.includes(value)) errors[key] = 'اختر قيمة من القائمة.';
-    return value;
-  }
-
   if (kind === 'cars') {
     record.name = content('name');
     for (const key of ['plate', 'model', 'serial', 'vin']) record[key] = content(key, { max: 100, digits: true });
@@ -80,27 +75,30 @@ export function cleanRecord(kind, payload, prior, permitsSensitive, today, allow
   }
 
   if (kind === 'people') {
-    record.type = selected('type', ['saudi', 'expat']);
     record.name = content('name');
-    record.birth_date = dateField('birth_date', requiredIfPopulated('birth_date')) ?? '';
+    record.type = content('type', { max: 30, required: false });
+    if (record.type && !['saudi', 'expat'].includes(record.type)) errors.type = 'اختر قيمة من القائمة.';
+    record.birth_date = dateField('birth_date', false) ?? '';
     if (record.birth_date && record.birth_date > today) errors.birth_date = 'تاريخ الميلاد لا يمكن أن يكون في المستقبل.';
-    record.address = content('address', { max: 500, required: requiredIfPopulated('address') }) ?? '';
-    const requiresResidency = prior?.type === 'expat' ? Boolean(prior.residency_expiry) : !allowIncomplete;
-    record.residency_expiry = record.type === 'expat' ? dateField('residency_expiry', requiresResidency) : null;
+    record.address = content('address', { max: 500, required: false }) ?? '';
+    for (const [type, document] of Object.entries(personDocumentCategories)) {
+      const key = `${document}_expiry`;
+      record[key] = record.type === type ? dateField(key, false) : null;
+    }
     if (protectedEdit) {
       for (const key of sensitiveRecordFields) record[key] = prior[key];
     } else {
-      record.doc_number = content('doc_number', { max: 10, digits: true });
+      record.doc_number = content('doc_number', { max: 10, digits: true, required: false });
       if (record.doc_number && !/^\d{10}$/.test(record.doc_number)) errors.doc_number = 'أدخل رقم وثيقة من 10 أرقام.';
-      record.bank_account = content('bank_account', { max: 34, digits: true, required: requiredIfPopulated('bank_account') }) ?? '';
+      record.bank_account = content('bank_account', { max: 34, digits: true, required: false }) ?? '';
       if (record.bank_account && !/^\d+$/.test(record.bank_account)) errors.bank_account = 'أدخل رقم الحساب بالأرقام فقط.';
-      record.iban = content('iban', { max: 40, digits: true, required: requiredIfPopulated('iban') })?.replace(/\s/g, '').toUpperCase() ?? '';
+      record.iban = content('iban', { max: 40, digits: true, required: false })?.replace(/\s/g, '').toUpperCase() ?? '';
       if (record.iban && !validIban(record.iban)) errors.iban = 'أدخل آيبان سعوديًا صحيحًا من 24 خانة.';
     }
-    const mobile = content('mobile', { max: 30, digits: true, required: requiredIfPopulated('mobile') });
+    const mobile = content('mobile', { max: 30, digits: true, required: false });
     record.mobile = mobile ? mobileNumber(mobile) : '';
     if (mobile && !record.mobile) errors.mobile = 'أدخل رقم جوال سعوديًا صحيحًا.';
-    record.email = content('email', { max: 254, required: requiredIfPopulated('email') }) ?? '';
+    record.email = content('email', { max: 254, required: false }) ?? '';
     if (record.email && !validEmail(record.email)) errors.email = 'أدخل بريدًا إلكترونيًا صحيحًا.';
     if (protectedEdit && record.type !== prior.type) errors.type = 'تغيير النوع يتطلب صلاحية الاطلاع على وثيقة الفرد.';
   }
@@ -110,9 +108,12 @@ export function cleanRecord(kind, payload, prior, permitsSensitive, today, allow
     if (Object.hasOwn(payload, 'type') && payload.type !== 'company') errors.type = 'سجل الشركات مخصص للشركات فقط.';
     record.name = content('name');
     for (const key of ['cr_number', 'unified_number']) {
-      const required = !prior || Boolean(prior[key]) || Object.hasOwn(payload, key);
+      const required = prior ? Boolean(prior[key]) : !allowIncomplete;
       record[key] = content(key, { required, max: 30, digits: true });
       if (record[key] && !/^\d{5,30}$/.test(record[key])) errors[key] = 'أدخل رقمًا من 5 إلى 30 خانة.';
+    }
+    if (!record.cr_number && !record.unified_number && !errors.cr_number && !errors.unified_number) {
+      errors.cr_number = 'أدخل رقم السجل التجاري أو الرقم الموحد.';
     }
     // Keep the original schema's required identifier in sync with the company registry.
     record.doc_type = record.cr_number ? 'cr' : 'unified';

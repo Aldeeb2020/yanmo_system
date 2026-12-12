@@ -16,7 +16,7 @@ export async function routeAttendance(req, res, path, url, attendance, permissio
   if (method === 'GET' && !personId) {
     if (!section) return json(res, 200, attendance.list(companyId, query, permissions));
     if (section === 'settings') return json(res, 200, attendance.getSettings(companyId, query, permissions));
-    if (section === 'template.xlsx') return downloadSpreadsheet(res, attendance.template(companyId, permissions));
+    if (section === 'template.xlsx') return downloadSpreadsheet(res, attendance.template(companyId, permissions, query.person_id, query.format));
     if (section === 'report.xlsx') return downloadSpreadsheet(res, attendance.exportReport(companyId, query, permissions));
     if (section === 'report.pdf') return sendReport(res, attendance.pdfReport(companyId, query, permissions), query.preview === '1');
   }

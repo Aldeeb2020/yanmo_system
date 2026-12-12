@@ -16,7 +16,11 @@ const businessKinds = ['cars', 'people', 'assets', 'owners'];
 
 test('individual reports keep direct fields, respect sensitive data permissions and combine records in tables', async () => {
   const people = Array.from({ length: 8 }, (_, index) => ({
-    id: String(index), name: `فرد ${index + 1}`, type: 'saudi', mobile: '0501234567',
+    id: String(index), name: `فرد ${index + 1}`, type: index === 1 ? 'expat' : 'saudi', mobile: '0501234567',
+    birth_date: index === 0 ? '1991-03-05' : null,
+    national_id_expiry: index === 0 ? '2026-02-18' : null,
+    residency_expiry: index === 1 ? '2026-05-27' : null,
+    statuses: index === 1 ? { residency: { label: 'منتهي' } } : { national_id: { label: 'ينتهي قريبًا' } },
     doc_number: '1234567890', cars: [{ name: 'سيارة خارج نطاق التقرير', plate: 'TEST-987' }],
   }));
   const context = {
@@ -27,13 +31,26 @@ test('individual reports keep direct fields, respect sensitive data permissions 
   assert.equal(list.tables.length, 2);
   assert(list.tables.every(({ rows }) => rows.length === people.length));
   assert.deepEqual(list.tables[0].rows[0].slice(0, 3), [1, 'فرد 1', 'سعودي']);
+  assert.ok(list.tables[0].rows[0].includes('1991-03-05\n18/08/1411 هـ'));
+  assert.ok(list.tables[0].rows[0].includes('2026-02-18\n01/09/1447 هـ'));
+  assert.ok(list.tables[0].rows[1].includes('2026-05-27\n10/12/1447 هـ'));
   assert.doesNotMatch(JSON.stringify(list), /سيارة خارج نطاق التقرير|TEST-987|1234567890/);
   context.permissions.add('sensitive:view');
   const detail = reportData('people', '0', context);
   assert.equal(detail.tables[0].columns.length, 4);
   assert.equal(detail.subtitle, 'فرد 1');
   assert.match(JSON.stringify(detail), /1234567890/);
+  assert.ok(detail.tables[0].rows.some((row) => row.includes('انتهاء الهوية الوطنية') && row.includes('حالة الهوية الوطنية')));
+  const expat = reportData('people', '1', context);
+  assert.ok(expat.tables[0].rows.some((row) => row.includes('انتهاء الإقامة') && row.includes('حالة الإقامة')));
   assert.doesNotMatch(JSON.stringify(detail), /سيارة خارج نطاق التقرير|TEST-987/);
+  const dashboard = reportData('dashboard', null, {
+    ...context, dashboard: { counts: { alerts: 1 }, groups: [
+      { key: 'national_id', items: [{ name: people[0].name, date: people[0].national_id_expiry, status: people[0].statuses.national_id }] },
+    ] },
+  });
+  const identityAlerts = dashboard.tables.find((section) => section.title === 'الهوية الوطنية');
+  assert.ok(identityAlerts.rows[0].includes('2026-02-18\n01/09/1447 هـ'));
   const pdf = await buildReport(list);
   assert.equal((pdf.toString('latin1').match(/\/Type \/Page\b/g) ?? []).length, 1);
 });

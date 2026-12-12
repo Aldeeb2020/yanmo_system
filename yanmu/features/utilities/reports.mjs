@@ -1,5 +1,7 @@
 import { writeAttendanceWorkbook, xlsxType } from '../../formats/workbook.mjs';
 import { documentFilename } from '../../files/storage.mjs';
+import { formatHijriMonthRange } from '../../shared/calendars.mjs';
+import { reportDay, reportTimestamp } from '../../reports/dates.mjs';
 
 const serviceNames = { electricity: 'الكهرباء', water: 'المياه', internet: 'الإنترنت' };
 const billStates = {
@@ -30,16 +32,20 @@ function sarColumn(label, key, weight = 1.1) {
   return column(label, key, weight, { sar: true, width: 20 });
 }
 
-const company = column('الشركة', 'company_name', 1.25, { excelOnly: true, width: 26 });
+function dateColumn(label, key, weight, width = 17) {
+  return column(label, key, weight, { date: true, width });
+}
+
+const owner = column('المالك', 'owner_name', 1.25, { excelOnly: true, width: 26 });
 const facility = column('المنشأة', 'asset_name', 1.4, {
   width: 27,
-  pdfRead: ({ asset_name: asset, company_name: owner }) => [asset, owner].filter(Boolean).join('\n'),
+  pdfRead: ({ asset_name, owner_name }) => [asset_name, owner_name].filter(Boolean).join('\n'),
 });
 const service = column('الخدمة', (row) => label(row.service), 0.82, { width: 17 });
 const meter = column('رقم العداد', 'meter_number', 1.2, { width: 22 });
 const account = column('رقم الحساب', 'account_number', 1.28, { width: 24 });
-const from = column('بداية الحساب', 'effective_from', 0.95, { width: 17 });
-const until = column('نهاية الحساب', 'effective_to', 0.95, { width: 17 });
+const from = dateColumn('بداية الحساب', 'effective_from', 1.1);
+const until = dateColumn('نهاية الحساب', 'effective_to', 1.1);
 const notes = column('الملاحظات', 'notes', 2.2, { width: 48 });
 const amount = sarColumn('المبلغ بالريال', 'amount_halalas');
 const total = sarColumn('الإجمالي', 'total_halalas');
@@ -56,7 +62,7 @@ function table(title, sheet, columns, records, empty, totals) {
 
 function meterTables({ services, summary }) {
   const history = services.flatMap((entry) => entry.accounts.map((term) => ({
-    asset_name: entry.asset_name, company_name: entry.company_name, service: entry.service,
+    asset_name: entry.asset_name, owner_name: entry.owner_name, service: entry.service,
     meter_number: entry.meter_number, ...term,
   })));
   const serviceCounts = Object.fromEntries(Object.keys(serviceNames).map((key) =>
@@ -68,17 +74,17 @@ function meterTables({ services, summary }) {
       column('أرقام الحسابات في السجل', 'history_count', 1.35),
     ], [{ ...summary, ...serviceCounts, history_count: history.length }]),
     table('العدادات والحسابات الحالية', 'العدادات', [
-      company, facility, service, meter, column('المزوّد', 'provider', 1.1, { width: 23 }),
+      owner, facility, service, meter, column('المزوّد', 'provider', 1.1, { width: 23 }),
       column('الحالة', (row) => row.archived ? 'مؤرشف' : 'نشط', 0.76),
       column('الحساب الحالي', 'current_account_number', 1.13, { width: 24 }),
-      column('بداية الحساب الحالي', 'current_account_start', 1.05, { width: 20 }),
+      dateColumn('بداية الحساب الحالي', 'current_account_start', 1.05, 20),
     ], services, 'لا توجد عدادات مطابقة'),
     table('السجل الزمني لأرقام الحسابات', 'سجل الحسابات', [
-      company, facility, service, meter, account, from, until, notes,
+      owner, facility, service, meter, account, from, until, notes,
     ], history, 'لا توجد أرقام حسابات مسجّلة لهذه العدادات'),
   ];
   const noted = services.filter((entry) => entry.notes);
-  if (noted.length) tables.push(table('ملاحظات العدادات', 'ملاحظات العدادات', [company, facility, service, meter, notes], noted));
+  if (noted.length) tables.push(table('ملاحظات العدادات', 'ملاحظات العدادات', [owner, facility, service, meter, notes], noted));
   return tables;
 }
 
@@ -93,21 +99,21 @@ function billTables({ rows, summary, totals }) {
       service, ...totalsColumns,
     ], totals.by_service, 'لا توجد خدمات مطابقة', summary),
     table('الإجماليات حسب المنشأة بالريال', 'حسب المنشأة', [
-      facility, company, ...totalsColumns,
+      facility, owner, ...totalsColumns,
     ], totals.by_facility, 'لا توجد منشآت مطابقة', summary),
   ];
   if (totals.by_company.length > 1) {
     tables.push(table('الإجماليات حسب الشركة بالريال', 'حسب الشركة', [
-      column('الشركة', 'company_name', 1.4, { width: 28 }), ...totalsColumns,
+      column('الشركة المالكة', 'company_name', 1.4, { width: 28 }), ...totalsColumns,
     ], totals.by_company, 'لا توجد شركات مطابقة', summary));
   }
   tables.push(table('تفاصيل الفواتير والحسابات', 'تفاصيل الفواتير', [
-    facility, company, service, meter, account, column('الحالة', (row) => billStates[row.status] ?? row.status, 1.07, { width: 24 }),
-    amount, column('الاستحقاق', 'due_date', 0.93, { width: 17 }),
-    column('تاريخ السداد', (row) => day(row.paid_at), 0.97, { width: 17 }),
+    facility, owner, service, meter, account, column('الحالة', (row) => billStates[row.status] ?? row.status, 1.07, { width: 24 }),
+    amount, dateColumn('الاستحقاق', 'due_date', 1.1),
+    dateColumn('تاريخ السداد', (row) => day(row.paid_at), 1.1),
   ], rows, 'لا توجد بنود للفترة والفلاتر المحددة'));
   const noted = rows.filter((row) => row.notes);
-  if (noted.length) tables.push(table('ملاحظات الفواتير', 'ملاحظات الفواتير', [facility, company, service, meter, account, notes], noted));
+  if (noted.length) tables.push(table('ملاحظات الفواتير', 'ملاحظات الفواتير', [facility, owner, service, meter, account, notes], noted));
   return tables;
 }
 
@@ -124,16 +130,18 @@ function reportDefinition(kind, data, query, extension) {
   const company = read('company_id') ? first?.company_name : null;
   const service = read('service') ? label(read('service')) : null;
   const scope = [facility, company, service].filter(Boolean);
-  const subtitle = [data.month, ...scope, read('q') && `بحث «${read('q')}»`].filter(Boolean).join(' · ') ||
+  const isPdf = extension === 'pdf';
+  const subtitle = [data.month, isPdf && formatHijriMonthRange(data.month), ...scope, read('q') && `بحث «${read('q')}»`].filter(Boolean).join(' · ') ||
     'جميع المنشآت والخدمات المطابقة';
   const subject = [data.month, ...scope].filter(Boolean).join(' - ');
-  const mime = extension === 'pdf' ? 'application/pdf' : xlsxType;
+  const mime = isPdf ? 'application/pdf' : xlsxType;
   const filename = documentFilename(subject ? `${report.title} - ${subject}` : report.title, mime, 'ينمو');
-  return { title: report.title, subtitle, filename, generatedAt: clock.format(new Date()), tables: report.tables(data) };
+  return { title: report.title, subtitle, filename, generatedAt: isPdf ? reportTimestamp() : clock.format(new Date()), tables: report.tables(data) };
 }
 
 function cellValue(column, record, pdf) {
   const value = (pdf && column.pdfRead ? column.pdfRead : column.read)(record);
+  if (pdf && column.date) return reportDay(value);
   if (!column.sar || value == null) return value;
   const amount = value / 100;
   return pdf ? money.format(amount) : amount;

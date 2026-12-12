@@ -1,10 +1,12 @@
 import { renderRecords } from '/records.js';
 import { renderAssets } from '/assets.js';
 import { renderAttendance } from '/attendance.js';
+import { watchCalendarFields } from '/calendar-fields.js';
+import { formatHijri } from '/calendars.js';
 import { pdfReportLink } from '/company-documents.js';
 import {
   closeDialog, closeDialogs, confirmRemoval, dialog, empty, escape,
-  formatDate, icon, loading, pageHeading, status, toast,
+  featureHeading, formatDate, icon, loading, pageHeading, status, toast,
 } from '/ui.js';
 
 export { escape, icon };
@@ -15,17 +17,19 @@ let demo = false;
 let routeVersion = 0;
 let shell;
 let attendanceView;
+const compactWorkspace = matchMedia('(max-width: 900px)');
 
-const sectionNames = { dashboard: 'لوحة المتابعة', search: 'بحث', cases: 'متابعة المعاملات', utilities: 'الفواتير والعدادات', cars: 'سيارات الشركة', owners: 'سجل الشركات', assets: 'الأصول العقارية', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات', record_documents: 'مستندات السيارات والأفراد', people: 'أفراد الشركة', attendance: 'الحضور والرواتب', users: 'الحسابات والصلاحيات', audit: 'سجل النشاط', trash: 'سلة المحذوفات' };
-const sectionIcons = { dashboard: 'grid', search: 'search', cases: 'workflow', utilities: 'meter', cars: 'car', owners: 'building', assets: 'property', asset_documents: 'file', company_documents: 'file', record_documents: 'file', people: 'users', attendance: 'clock', users: 'shield', audit: 'history', trash: 'trash' };
+const sectionNames = { dashboard: 'لوحة المتابعة', search: 'بحث', 'personal-board': 'لوحة الملاحظات', cases: 'متابعة المعاملات', utilities: 'الفواتير والعدادات', rentals: 'إدارة الإيجارات', cars: 'سيارات الشركة', owners: 'سجل الشركات', assets: 'الأصول العقارية', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات', record_documents: 'مستندات السيارات والأفراد', people: 'أفراد الشركة', attendance: 'الحضور والرواتب', settings: 'إعدادات النظام', users: 'الحسابات والصلاحيات', audit: 'سجل النشاط', trash: 'سلة المحذوفات' };
+const sectionIcons = { dashboard: 'grid', search: 'search', 'personal-board': 'stickyNote', cases: 'workflow', utilities: 'meter', rentals: 'key', cars: 'car', owners: 'building', assets: 'property', asset_documents: 'file', company_documents: 'file', record_documents: 'file', people: 'users', attendance: 'clock', settings: 'settings', users: 'shield', audit: 'history', trash: 'trash' };
 const recordKinds = ['owners', 'assets', 'cars', 'people'];
-const docs = { insurance: 'التأمين', inspection: 'الفحص الدوري', registration: 'الاستمارة', residency: 'الإقامة', assets: 'مستندات العقارات', company_documents: 'وثائق الشركات', car_documents: 'مرفقات السيارات', people_documents: 'مرفقات الأفراد' };
-const docIcons = { insurance: 'shield', inspection: 'check', registration: 'file', residency: 'user', assets: 'property', company_documents: 'file', car_documents: 'car', people_documents: 'user' };
+const docs = { insurance: 'التأمين', inspection: 'الفحص الدوري', registration: 'الاستمارة', national_id: 'الهوية الوطنية', residency: 'الإقامة', assets: 'مستندات العقارات', company_documents: 'وثائق الشركات', car_documents: 'مرفقات السيارات', people_documents: 'مرفقات الأفراد' };
+const docIcons = { insurance: 'shield', inspection: 'check', registration: 'file', national_id: 'shield', residency: 'user', assets: 'property', company_documents: 'file', car_documents: 'car', people_documents: 'user' };
 const documentSections = { owners: 'لوحة المستندات', cars: 'وثائق السيارة', people: 'وثائق الفرد' };
 const number = new Intl.NumberFormat('ar-SA-u-nu-latn');
 const fullDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
   weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'Asia/Riyadh',
 });
+const dashboardDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Riyadh', dateStyle: 'short' });
 
 async function api(path, { method = 'GET', body, file, signal } = {}) {
   const headers = { Accept: 'application/json' };
@@ -124,16 +128,21 @@ function showShell() {
   app.innerHTML = `<div class="workspace">
     <div class="menu-scrim" hidden></div>
     <aside class="sidebar" id="primary-sidebar">
-      <a class="brand" href="#dashboard" aria-label="ينمو العقارية، لوحة المتابعة">${logo()}<span><strong>ينمو العقارية</strong><small>نظام الإدارة الداخلي</small></span></a>
+      <div class="sidebar-head">
+        <a class="brand" href="#dashboard" aria-label="ينمو العقارية، لوحة المتابعة">${logo()}<span><strong>ينمو العقارية</strong><small>نظام الإدارة الداخلي</small></span></a>
+        <button type="button" class="icon-button sidebar-close" aria-label="إغلاق قائمة التنقل">${icon('close')}</button>
+      </div>
       <nav aria-label="التنقل الرئيسي">
         <span class="sidebar-label">مساحة العمل</span>
         ${nav('search')}
         ${nav('dashboard')}
+        ${nav('personal-board')}
         ${can('cases:view') ? nav('cases') : ''}
+        ${can('rentals:view') ? nav('rentals') : ''}
         ${can('utilities:view') ? nav('utilities') : ''}
         ${recordKinds.filter(canEnter).map(nav).join('')}
         ${can('owners:view') && can('attendance:view') ? nav('attendance') : ''}
-        ${can('users:admin') ? `<span class="sidebar-label administration">إدارة النظام</span>${nav('users')}${nav('audit')}${nav('trash')}` : ''}
+        ${can('users:admin') ? `<span class="sidebar-label administration">إدارة النظام</span>${nav('settings')}${nav('users')}${nav('audit')}${nav('trash')}` : ''}
       </nav>
       <div class="sidebar-bottom">
         ${demo ? '<span class="demo-pill"><span></span>بيئة تجريبية</span>' : ''}
@@ -166,17 +175,26 @@ function showShell() {
       if (session) toast(error.message, 'error');
     }
   });
-  shell.querySelector('.menu-toggle').addEventListener('click', () => setMenu(!shell.classList.contains('menu-open')));
-  shell.querySelector('.menu-scrim').addEventListener('click', () => setMenu(false));
+  shell.querySelector('.menu-toggle').addEventListener('click', () => setMenu(!shell.classList.contains('menu-open'), true));
+  shell.querySelector('.menu-scrim').addEventListener('click', () => setMenu(false, true));
+  shell.querySelector('.sidebar-close').addEventListener('click', () => setMenu(false, true));
   shell.querySelector('.topbar-search').addEventListener('click', () => shell.querySelector('#workspace-search-query')?.focus());
   shell.querySelectorAll('.sidebar-link[href]').forEach((link) => link.addEventListener('click', () => setMenu(false)));
 }
 
-function setMenu(open) {
+function setMenu(open, returnFocus = false) {
   if (!shell) return;
+  open = open && compactWorkspace.matches;
+  const wasOpen = shell.classList.contains('menu-open');
+  const toggle = shell.querySelector('.menu-toggle');
   shell.classList.toggle('menu-open', open);
-  shell.querySelector('.menu-toggle').setAttribute('aria-expanded', String(open));
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.setAttribute('aria-label', open ? 'إغلاق قائمة التنقل' : 'فتح قائمة التنقل');
   shell.querySelector('.menu-scrim').hidden = !open;
+  shell.querySelector('#main-content').inert = open;
+  shell.querySelector('.topbar-actions').inert = open;
+  if (open && !wasOpen) shell.querySelector('.sidebar-close').focus({ preventScroll: true });
+  if (!open && wasOpen && returnFocus) toggle.focus({ preventScroll: true });
 }
 
 function go(route) {
@@ -190,7 +208,14 @@ function reportButton(kind, id, label = 'معاينة وطباعة تقرير PD
   return pdfReportLink({ escape, icon }, path, label, { style: 'button secondary report-button', text: id ? 'PDF' : label });
 }
 
-const sections = new Set(['dashboard', 'search', 'cases', 'utilities', ...recordKinds, 'attendance', 'users', 'audit', 'trash']);
+const lazySections = {
+  'personal-board': async () => (await import('/personal-board.js')).renderPersonalBoard,
+  cases: async () => (await import('/cases.js')).renderCases,
+  utilities: async () => (await import('/utilities.js')).renderUtilities,
+  rentals: async () => (await import('/rentals.js')).renderRentals,
+  settings: async () => (await import('/settings.js')).renderSettings,
+};
+const sections = new Set(['dashboard', 'search', ...Object.keys(lazySections), ...recordKinds, 'attendance', 'users', 'audit', 'trash']);
 
 function focusSearchResult(root, rawId) {
   if (!rawId) return;
@@ -210,7 +235,8 @@ function focusSearchResult(root, rawId) {
 async function showRoute() {
   if (!session || !shell) return;
   const routeHash = location.hash;
-  const [kind = 'dashboard', id, routeDetail, nestedId] = (routeHash.slice(1) || 'dashboard').split('/');
+  const [kind = 'dashboard', ...parts] = (routeHash.slice(1) || 'dashboard').split('/');
+  const [id, routeDetail, nestedId] = parts;
   if (!sections.has(kind)) return go('dashboard');
   const current = ++routeVersion;
   if (kind === 'attendance' && id && attendanceView?.companyId === id && attendanceView.root.isConnected) {
@@ -247,24 +273,28 @@ async function showRoute() {
   document.title = `${visibleSection} · ينمو العقارية`;
   try {
     if (kind === 'dashboard') await renderDashboard(root, id === 'alerts');
-    else if (recordKinds.includes(kind) || ['attendance', 'search', 'cases', 'utilities'].includes(kind)) {
+    else if (recordKinds.includes(kind) || kind === 'attendance' || kind === 'search' || Object.hasOwn(lazySections, kind)) {
       const context = {
-        root, api, can, status, icon, escape, toast, go, dialog, closeDialog, formatDate, confirmRemoval,
+        root, api, can, status, icon, escape, toast, go, dialog, closeDialog, formatDate, confirmRemoval, pageHeading, featureHeading,
         user: session.user, focusSearchResult,
+        isAccountCurrent() { return session?.user === this.user; },
       };
       if (kind === 'search') {
         let search;
         try { search = await import('/search.js'); }
         catch { throw new Error('تعذّر تحميل ملفات البحث. تأكّد من إعادة تشغيل خادم ينمو بعد التحديث، ثم حدّث الصفحة.'); }
         if (current === routeVersion) search.renderSearch(context);
-      } else if (kind === 'cases' || kind === 'utilities') {
-        if (!can(`${kind}:view`)) {
+      } else if (Object.hasOwn(lazySections, kind)) {
+        const permission = kind === 'settings' ? 'users:admin' : `${kind}:view`;
+        if (kind !== 'personal-board' && !can(permission)) {
           root.innerHTML = `<div class="panel">${empty('هذا القسم مقيد', 'حسابك لا يملك صلاحية فتح هذا القسم.', 'shield')}</div>`;
           return;
         }
-        const render = kind === 'cases' ? (await import('/cases.js')).renderCases :
-          (await import('/utilities.js')).renderUtilities;
-        if (current === routeVersion) await render(context, id, routeDetail);
+        const render = await lazySections[kind]();
+        if (current === routeVersion) {
+          if (kind === 'rentals') await render(context, parts);
+          else await render(context, id, routeDetail);
+        }
       } else if (kind === 'assets') await renderAssets(context, id, routeDetail, nestedId);
       else if (kind === 'attendance') {
         const view = { companyId: id, hash: routeHash, root };
@@ -296,7 +326,7 @@ function quickAdd() {
     ['cars', 'إضافة سيارة', 'سجّل بيانات المركبة ومواعيد مستنداتها'],
     ['people', 'إضافة فرد', 'سجّل بيانات أحد أفراد الشركة'],
     ['owners', 'إضافة شركة', 'سجّل شركة من المجموعة ومعرّفاتها الرسمية'],
-    ['assets', 'إضافة عقار', 'سجّل العقار والمالك المسجّل والشركة المتابعة'],
+    ['assets', 'إضافة عقار', 'سجّل العقار وحدّد مالكه من الشركات أو الأفراد'],
   ].filter(([kind]) => can(`${kind}:edit`));
   if (!choices.length) return;
   dialog('إضافة سجل', `<div class="quick-list">${choices.map(([kind, title, caption]) => `
@@ -313,7 +343,8 @@ function kpi(kind, count, label, symbol, caption, href = kind) {
   </${tag}>`;
 }
 
-function alertRows(items, limit) {
+function alertRows(items, limit, hasSources) {
+  if (!hasSources) return empty('لا توجد أنواع مواعيد متاحة للعرض', 'تظهر هنا المواعيد بحسب إعدادات النظام وصلاحيات حسابك.', 'calendar');
   if (!items.length) return empty('لا توجد مواعيد في هذه القائمة', 'تظهر المواعيد المتأخرة أو التي يحل موعدها خلال أقل من 30 يومًا.', 'calendar');
   return items.slice(0, limit).map((item) => `
     <a class="alert-row" href="#${item.kind}/${encodeURIComponent(item.id)}${['company_documents', 'car_documents', 'people_documents'].includes(item.key) ? '/documents' : ''}">
@@ -332,25 +363,27 @@ async function renderDashboard(root, all) {
   const expired = items.filter((item) => item.status.state === 'expired').length;
   const today = items.filter((item) => item.status.state === 'today').length;
   const soon = items.length - expired - today;
-  const hasCreate = recordKinds.some((kind) => can(`${kind}:edit`));
-  const date = `<div class="date-chip">${icon('calendar', 18)}<span>${escape(fullDate.format(new Date()))}</span></div>`;
+  const hasCreate = !all && recordKinds.some((kind) => can(`${kind}:edit`));
+  const now = new Date();
+  const hijri = formatHijri(dashboardDay.format(now));
+  const date = `<div class="date-chip">${icon('calendar', 18)}<span>${escape(fullDate.format(now))}${hijri ? ` م · ${escape(hijri)}` : ''}</span></div>`;
   const visibleGroups = groups.filter(({ key }) => {
-    if (key === 'residency') return can('people:view');
+    if (key === 'residency' || key === 'national_id') return can('people:view');
     if (key === 'assets') return can('assets:view');
     if (key === 'company_documents') return can('owners:view') && can('company_docs:view');
     if (key === 'car_documents') return can('cars:view') && can('record_docs:view');
     if (key === 'people_documents') return can('people:view') && can('record_docs:view') && can('sensitive:view');
     return can('cars:view');
   });
+  const headingActions = `<div class="report-heading-actions">
+    ${hasCreate ? `<button type="button" class="button primary add-quick">${icon('plus', 19)}إضافة سجل</button>` : ''}
+    ${all && can('users:admin') ? `<a href="#settings" class="button secondary">${icon('settings', 18)}ضبط المواعيد</a>` : ''}
+    ${reportButton('dashboard')}${date}</div>`;
   root.innerHTML = `
-    ${pageHeading(all ? 'مواعيد المتابعة' : 'لوحة المتابعة', all ? 'كل المواعيد التي تحتاج إلى متابعة' : 'نظرة عامة على أصول الشركة ومواعيدها', `<div class="report-heading-actions">${date}${reportButton('dashboard')}</div>`)}
-    ${all ? '' : `<section class="welcome">
-      <div class="welcome-content">
-        <h2>مرحبًا، ${escape(session.user.name)}</h2><p>تابع شركات المجموعة وأصولها والسيارات والأفراد ومواعيد تجديد المستندات.</p>
-        ${hasCreate ? `<button type="button" class="button primary add-quick">${icon('plus', 19)}إضافة سجل</button>` : ''}
-      </div><div class="welcome-art" aria-hidden="true"><img src="/logo.png" alt=""></div>
-    </section>
-    <div class="kpi-grid">
+    ${featureHeading(all ? 'مواعيد المتابعة' : 'لوحة المتابعة',
+      all ? 'كل المواعيد التي تحتاج إلى متابعة' : `مرحبًا، <bdi>${escape(session.user.name)}</bdi>. تابع سجلات المجموعة ومواعيد تجديد مستنداتها.`,
+      headingActions, all ? ['clock', 'bell', 'calendar'] : ['building', 'grid', 'calendar'], { showLogo: !all })}
+    ${all ? '' : `<div class="kpi-grid">
       ${can('cars:view') ? kpi('cars', counts.cars, 'سيارات الشركة', 'car') : ''}
       ${can('owners:view') ? kpi('owners', counts.owners, 'شركات المجموعة', 'building') : ''}
       ${can('assets:view') ? kpi('assets', counts.assets, 'الأصول العقارية', 'property') : ''}
@@ -363,7 +396,7 @@ async function renderDashboard(root, all) {
         <button type="button" data-doc="all" class="selected" aria-pressed="true">الكل <span>${number.format(items.length)}</span></button>
         ${visibleGroups.map((group) => `<button type="button" data-doc="${group.key}" aria-pressed="false">${docs[group.key]} <span>${number.format(group.items.length)}</span></button>`).join('')}
       </div>
-      <div class="alert-table"><div class="alert-columns"><span>السجل والمستند</span><span>تاريخ الموعد</span><span>الحالة</span></div><div class="alert-body">${alertRows(items, all ? Infinity : 6)}</div></div>
+      <div class="alert-table"><div class="alert-columns"><span>السجل والمستند</span><span>تاريخ الموعد</span><span>الحالة</span></div><div class="alert-body">${alertRows(items, all ? Infinity : 6, visibleGroups.length > 0)}</div></div>
       </section>
       <aside class="panel breakdown"><div class="panel-header"><div><h2>ملخص المواعيد</h2><p>توزيع المواعيد حسب الحالة</p></div><span class="summary-icon">${icon('clock', 22)}</span></div>
         <div class="chart-area"><div class="donut" role="img" aria-label="${number.format(items.length)} مواعيد تحتاج متابعة"><div><strong>${number.format(items.length)}</strong><span>إجمالي المواعيد</span></div></div></div>
@@ -391,6 +424,7 @@ async function renderDashboard(root, all) {
     root.querySelector('.alert-body').innerHTML = alertRows(
       button.dataset.doc === 'all' ? items : items.filter((item) => item.key === button.dataset.doc),
       all ? Infinity : 6,
+      visibleGroups.length > 0,
     );
   });
 }
@@ -407,6 +441,8 @@ const permissions = {
   'cases:edit': 'إدارة المعاملات ومراحلها ومرفقاتها',
   'utilities:view': 'عرض العدادات والحسابات والفواتير وتنزيل التقارير',
   'utilities:edit': 'إدارة العدادات والحسابات وإدخال الفواتير',
+  'rentals:view': 'عرض الإيجارات والتحصيل وتنزيل التقارير',
+  'rentals:edit': 'إدارة عقارات الإيجارات والوحدات والعقود والدفعات',
   'sensitive:view': 'عرض هوية الأفراد وبياناتهم البنكية', 'users:admin': 'إدارة الحسابات والصلاحيات',
 };
 
@@ -467,7 +503,9 @@ function accountDialog(root, account) {
 async function renderUsers(root, searchId) {
   const accounts = await api('/api/users');
   if (!root.isConnected) return;
-  root.innerHTML = `${pageHeading('الحسابات والصلاحيات', 'إدارة وصول المستخدمين إلى بيانات النظام', `<div class="report-heading-actions">${reportButton('users')}<button class="button primary add-account" type="button">${icon('plus', 19)}إضافة حساب</button></div>`)}
+  root.innerHTML = `${featureHeading('الحسابات والصلاحيات', 'إدارة وصول المستخدمين إلى بيانات النظام',
+    `<div class="report-heading-actions">${reportButton('users')}<button class="button primary add-account" type="button">${icon('plus', 19)}إضافة حساب</button></div>`,
+    ['users', 'shield', 'key'])}
     <section class="panel admin-panel"><div class="panel-header"><div><h2>المستخدمون</h2><p>${number.format(accounts.length)} حساب</p></div></div>
     <div class="admin-rows">${accounts.map((account) => `<div class="admin-row" data-search-id="${escape(account.id)}">
       <span class="list-icon">${icon('user')}</span><div><strong>${escape(account.name)}</strong><small dir="ltr">${escape(account.login)}</small></div>
@@ -489,13 +527,14 @@ async function renderUsers(root, searchId) {
 const auditFields = {
   owner_id: 'المالك المسجّل', driver_id: 'المستخدم الفعلي', insurance_expiry: 'انتهاء التأمين',
   inspection_expiry: 'انتهاء الفحص الدوري', registration_expiry: 'انتهاء الاستمارة',
-  residency_expiry: 'انتهاء الإقامة', name: 'الاسم', type: 'النوع', person_id: 'سجل الفرد المرتبط',
+  national_id_expiry: 'انتهاء الهوية الوطنية', residency_expiry: 'انتهاء الإقامة', name: 'الاسم', type: 'النوع', person_id: 'سجل الفرد المرتبط',
   doc_type: 'نوع الوثيقة', doc_number: 'رقم الوثيقة', bank_account: 'الحساب البنكي', iban: 'الآيبان',
   model: 'الطراز', plate: 'اللوحة', serial: 'الرقم التسلسلي', vin: 'رقم الهيكل',
   address: 'العنوان', birth_date: 'تاريخ الميلاد', email: 'البريد الإلكتروني', mobile: 'الجوال',
   cr_number: 'رقم السجل التجاري', unified_number: 'الرقم الموحد', activity: 'النشاط',
   city: 'المدينة', phone: 'هاتف الشركة', legal_form: 'الشكل النظامي',
-  company_id: 'الشركة المتابعة', owner_type: 'نوع المالك المسجل', owner_name: 'اسم المالك المسجل',
+  company_id: 'الشركة المرتبطة', owner_type: 'نوع المالك المسجل', owner_name: 'اسم المالك المسجل',
+  owner_company_id: 'الشركة المالكة', owner_person_id: 'الفرد المالك',
   property_type: 'نوع العقار', use: 'استخدام العقار', district: 'الحي', area: 'المساحة',
   parcel_number: 'رقم القطعة', plan_number: 'رقم المخطط', deed_number: 'رقم الصك',
   registry_number: 'رقم العقار في السجل العقاري', notes: 'الملاحظات', state: 'الحالة',
@@ -520,7 +559,7 @@ async function renderAudit(root, searchId) {
   const auditDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh',
   });
-  root.innerHTML = `${pageHeading('سجل النشاط', 'تابع تعديلات السجلات وتوقيتها بحسب توقيت الرياض', reportButton('audit'))}
+  root.innerHTML = `${featureHeading('سجل النشاط', 'تابع تعديلات السجلات وتوقيتها بحسب توقيت الرياض', reportButton('audit'), ['pencil', 'history', 'clock'])}
     <section class="panel admin-panel"><div class="panel-header"><div><h2>آخر العمليات</h2><p>${number.format(entries.length)} عملية</p></div></div>
     <div class="admin-rows">${entries.map((entry) => {
       const timestamp = new Date(entry.occurred_at);
@@ -545,7 +584,7 @@ async function renderTrash(root, searchId) {
   const timestamp = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh',
   });
-  root.innerHTML = `${pageHeading('سلة المحذوفات', 'استرجع السجلات والمرفقات المحذوفة إلى أقسامها في النظام.')}
+  root.innerHTML = `${featureHeading('سلة المحذوفات', 'استرجع السجلات والمرفقات المحذوفة إلى أقسامها في النظام.', '', ['file', 'trash', 'history'])}
     <section class="panel admin-panel"><div class="trash-toolbar">
       <label class="record-search">${icon('search', 19)}<input type="search" placeholder="ابحث بالاسم أو نوع السجل" aria-label="البحث في المحذوفات"></label>
       <p class="muted" data-trash-count aria-live="polite"></p></div><div class="admin-rows" data-trash-results></div></section>`;
@@ -592,11 +631,12 @@ async function renderTrash(root, searchId) {
   focusSearchResult(root, searchId);
 }
 
+watchCalendarFields();
+compactWorkspace.addEventListener('change', ({ matches }) => { if (!matches) setMenu(false); });
 window.addEventListener('hashchange', showRoute);
 window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && shell?.classList.contains('menu-open')) {
-    setMenu(false);
-    shell.querySelector('.menu-toggle').focus();
+    setMenu(false, true);
   }
 });
 

@@ -1,3 +1,6 @@
+import { enhanceCalendarFields } from '/calendar-fields.js';
+import { formatHijri } from '/calendars.js';
+
 const dialogs = document.querySelector('#dialogs');
 const toasts = document.querySelector('#toasts');
 
@@ -8,6 +11,7 @@ const drawing = {
   building: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h.01M15 7h.01M9 11h.01M15 11h.01M9 15h.01M15 15h.01M10 21v-3h4v3"/>',
   shield: '<path d="M12 22s7-3.3 7-10V5l-7-3-7 3v7c0 6.7 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/>',
   file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 13h8m-8 4h6"/>',
+  stickyNote: '<path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9l7-7V5a2 2 0 0 0-2-2Z"/><path d="M14 21v-5a2 2 0 0 1 2-2h5M7 8h10M7 12h5"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-12 5h2m3 0h2"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
@@ -23,6 +27,7 @@ const drawing = {
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   filter: '<path d="M4 7h16M7 12h10m-7 5h4"/>',
+  settings: '<path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>',
   pencil: '<path d="m4 16 12-12 4 4L8 20H4Zm10-10 4 4"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M5 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>',
@@ -31,11 +36,15 @@ const drawing = {
   link: '<path d="m9 15 6-6m-4-2 3-3a4 4 0 0 1 6 6l-3 3m-4 4-3 3a4 4 0 0 1-6-6l3-3"/>',
   trash: '<path d="M4 6h16M9 6V3h6v3m3 0-1 14H7L6 6m4 4v6m4-6v6"/>',
   property: '<path d="m3 10 9-7 9 7v10H3Zm6 10v-7h6v7M2 11l10-8 10 8"/>',
+  key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m11 12 9-9 2 2-3 3 1 1-2 2-1-1-4 4"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5m-13 7v4h16v-4"/>',
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 17v4h16v-4"/>',
   archive: '<path d="M4 8h16v13H4Zm-1-5h18v5H3Zm7 9h4"/>',
   workflow: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M6 9v6a3 3 0 0 0 3 3h6m-4-12h7m-3-3 3 3-3 3"/>',
   meter: '<path d="M4 16a8 8 0 1 1 16 0v3H4v-3Zm8 0 4-5M8 12h.01M12 9h.01M17 15h.01"/><circle cx="12" cy="16" r="1"/>',
+  droplet: '<path d="M12 2.8c3 4.2 6.5 8.2 6.5 12a6.5 6.5 0 0 1-13 0c0-3.8 3.5-7.8 6.5-12Z"/><path d="M8.6 15a3.7 3.7 0 0 0 3.7 3.7"/>',
+  bolt: '<path d="m13 2.8-8 11h6l-1 7.4 9-11h-7l1-7.4Z"/>',
+  wifi: '<path d="M3 8.8a15 15 0 0 1 18 0M6.2 12a10 10 0 0 1 11.6 0m-8.5 3.1a4.9 4.9 0 0 1 5.4 0"/><circle cx="12" cy="18.7" r=".8"/>',
 };
 
 const shortDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
@@ -53,8 +62,13 @@ export function escape(value) {
 }
 
 export function formatDate(value) {
-  const date = value && new Date(value.length === 10 ? `${value}T00:00:00Z` : value);
-  return date && !Number.isNaN(date.valueOf()) ? shortDate.format(date) : '—';
+  if (!value) return '—';
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const date = new Date(day ? `${value}T00:00:00Z` : value);
+  if (Number.isNaN(date.valueOf())) return '—';
+  const gregorian = shortDate.format(date);
+  const hijri = day ? formatHijri(value) : '';
+  return hijri ? `${gregorian} م · ${hijri}` : gregorian;
 }
 
 export function status(data) {
@@ -80,6 +94,7 @@ export function dialog(title, html) {
   node.querySelector('button').addEventListener('click', () => node.close());
   node.addEventListener('click', (event) => { if (event.target === node) node.close(); });
   node.addEventListener('close', () => node.remove());
+  enhanceCalendarFields(node);
   dialogs.append(node);
   node.showModal();
   return node;
@@ -129,6 +144,14 @@ export function empty(title, message, symbol = 'file') {
   return `<div class="empty"><span class="empty-icon">${icon(symbol, 24)}</span><strong>${escape(title)}</strong><p>${escape(message)}</p></div>`;
 }
 
-export function pageHeading(title, description, action = '') {
-  return `<div class="page-heading"><div><h1>${title}</h1>${description ? `<p>${description}</p>` : ''}</div>${action}</div>`;
+export function pageHeading(title, description, action = '', { id } = {}) {
+  return `<div class="page-heading"><div><h1${id ? ` id="${escape(id)}"` : ''}>${title}</h1>${description ? `<p>${description}</p>` : ''}</div>${action}</div>`;
+}
+
+export function featureHeading(title, description, action, symbols, { id, showLogo = false } = {}) {
+  return `<div class="feature-heading">
+    ${pageHeading(title, description, action, { id })}
+    <div class="feature-heading-art" aria-hidden="true">${symbols.map((name) => `<span>${icon(name, 28)}</span>`).join('')}
+      ${showLogo ? '<span class="feature-heading-logo"></span>' : ''}</div>
+  </div>`;
 }

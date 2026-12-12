@@ -12,6 +12,7 @@ export function routeReport(res, url, { store, assets, accounts, companyDocument
   const context = {
     store, assets, accounts, companyDocuments, recordDocuments, attendance, permissions,
     dashboard: kind === 'dashboard' ? dashboardFor(permissions) : null,
+    assetOwnerCompanyId: kind === 'assets' && !id ? url.searchParams.get('owner_company_id') : null,
   };
   const model = documentReportRoute ? documentReportData(kind, id, documentId, context) : reportData(kind, id, context);
   return sendReport(res, model, url.searchParams.get('preview') === '1');

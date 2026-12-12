@@ -1,5 +1,8 @@
+import { assetOwnerNameSql, assetOwnershipSource } from '../assets/service.mjs';
+import { CASE_STATUSES } from '../cases/statuses.mjs';
 import { deadlineStatus } from '../documents/input.mjs';
 import { documentCategoryLabels } from '../documents/categories.mjs';
+import { formatHijri } from '../../shared/calendars.mjs';
 import { DomainError, expiryStatus, mobileNumber, normalizeDigits, riyadhDay } from '../../shared/domain.mjs';
 
 const documentPermissions = {
@@ -12,9 +15,8 @@ const labels = {
   category: documentCategoryLabels,
   type: { saudi: 'سعودي', expat: 'غير سعودي', land: 'أرض', building: 'مبنى', unit: 'وحدة' },
   state: { active: 'نشط', sold: 'مباع', archived: 'مؤرشف' },
-  case_state: {
-    pending: 'بانتظار البدء', in_progress: 'جارية', blocked: 'متوقفة', completed: 'مكتملة', archived: 'مؤرشفة',
-  },
+  case_state: { ...Object.fromEntries(CASE_STATUSES), archived: 'مؤرشفة' },
+  case_stage_state: { pending: 'بانتظار البدء', in_progress: 'قيد التنفيذ', blocked: 'متعثرة', completed: 'مكتملة' },
   utility_service: { water: 'المياه', electricity: 'الكهرباء', internet: 'الإنترنت' },
   event: { create: 'إضافة سجل', update: 'تعديل سجل', delete: 'حذف سجل', import: 'استيراد حضور' },
   kind: {
@@ -31,10 +33,14 @@ const auditDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
 const sensitiveFields = { doc_number: 'sensitive:view' };
 const carOwner = 'coalesce(p.name, o.name)';
 const driver = 'coalesce(driver.name, c.driver_label)';
+const personExpiry = "CASE p.type WHEN 'saudi' THEN p.national_id_expiry WHEN 'expat' THEN p.residency_expiry END";
 const auditKind = "json_extract(e.value, '$.kind')";
 const auditActor = "json_extract(e.value, '$.actor')";
 const auditEvent = "json_extract(e.value, '$.event_type')";
 const auditKey = `${auditKind} || '-' || json_extract(e.value, '$.id')`;
+const caseStateLabel = "yanmu_search_label('case_state', c.status)";
+const archivedCaseWorkflowLabel = `CASE WHEN c.archived = 1
+  THEN yanmu_search_label('case_state', coalesce(c.workflow_status, c.derived_status)) END`;
 
 function label(group, value) {
   return Object.hasOwn(labels[group], value) ? labels[group][value] : value;
@@ -99,46 +105,51 @@ const sources = [
   {
     section: 'people', permissions: ['people:view'], from: 'people p',
     id: 'p.id', title: 'p.name', subtitle: "yanmu_search_label('type', p.type)",
-    details: ['p.mobile', 'p.email'],
+    details: ['p.mobile', 'p.email', 'p.type', personExpiry],
     fields: { name: ['p.name'], mobile: ['p.mobile'], email: ['p.email'], doc_number: ['p.doc_number'] },
     filters: {
       type: 'p.type',
       residency_status: "CASE WHEN p.type = 'expat' THEN yanmu_search_due(0, p.residency_expiry, request.today) END",
+      national_id_status: "CASE WHEN p.type = 'saudi' THEN yanmu_search_due(0, p.national_id_expiry, request.today) END",
+      identity_status: `CASE WHEN p.type IN ('saudi', 'expat') THEN yanmu_search_due(0, ${personExpiry}, request.today) END`,
     },
   },
   {
-    section: 'assets', permissions: ['assets:view'], from: 'assets a JOIN owners o ON o.id = a.company_id',
-    id: 'a.id', title: 'a.name', subtitle: 'o.name',
+    section: 'assets', permissions: ['assets:view'], from: assetOwnershipSource,
+    id: 'a.id', title: 'a.name', subtitle: assetOwnerNameSql,
     details: ["nullif(concat_ws('، ', a.city, a.district), '')", "yanmu_search_label('type', a.property_type)",
       "yanmu_search_label('state', a.state)", 'a.deed_number'],
     fields: {
-      name: ['a.name'], company: ['o.name'], owner: ['coalesce(a.owner_name, o.name)'],
+      name: ['a.name'], company: [`CASE WHEN a.owner_type = 'company' THEN ${assetOwnerNameSql} END`], owner: [assetOwnerNameSql],
       location: ['a.city', 'a.district', 'a.address'], deed_number: ['a.deed_number'],
       registry_number: ['a.registry_number'], parcel_number: ['a.parcel_number'], plan_number: ['a.plan_number'],
     },
-    filters: { company_id: 'a.company_id', property_type: 'a.property_type', state: 'a.state' },
+    filters: {
+      owner_type: 'a.owner_type', owner_company_id: 'a.owner_company_id', owner_person_id: 'a.owner_person_id',
+      company_id: 'a.owner_company_id', property_type: 'a.property_type', state: 'a.state',
+    },
   },
   {
     section: 'cases', permissions: ['cases:view'], from: 'case_overview c',
     id: 'c.id', title: 'c.title', subtitle: 'c.company_name',
-    details: ['c.reference', "yanmu_search_label('case_state', c.status)", 'c.current_stage_title', 'c.due_date'],
+    details: ['c.reference', caseStateLabel, archivedCaseWorkflowLabel, 'c.current_stage_title', 'c.due_date'],
     fields: {
       name: ['c.title'], reference_number: ['c.reference'], company: ['c.company_name'],
-      owner: ['c.owner'], department: ['c.department'],
+      owner: ['c.assignee_name', 'c.owner'], department: ['c.department'],
     },
-    additionalFields: ['c.category', 'c.description'],
+    additionalFields: ['c.category', 'c.description', 'c.status', caseStateLabel, archivedCaseWorkflowLabel],
     filters: { company_id: 'c.company_id', status: 'c.status', priority: 'c.priority' },
   },
   {
     section: 'cases', kind: 'stage', permissions: ['cases:view'],
     from: 'case_stages s JOIN case_overview c ON c.id = s.case_id',
     id: 's.id', title: 's.title', subtitle: 'c.title', parent: 'c.id',
-    details: ['s.assignee', "yanmu_search_label('case_state', s.status)", 's.due_date'],
+    details: ['s.assignee', "yanmu_search_label('case_stage_state', s.status)", 's.due_date'],
     fields: {
       stage: ['s.title'], assignee: ['s.assignee'],
-      filename: ["(SELECT group_concat(concat_ws(' ', f.title, f.original_filename), ' ') FROM case_files f WHERE f.stage_id = s.id)"],
+      filename: ["(SELECT group_concat(concat_ws(' ', f.title, f.filename, f.original_filename), ' ') FROM case_files f WHERE f.stage_id = s.id)"],
     },
-    additionalFields: ['s.description', 's.notes'],
+    additionalFields: ['s.description', 's.notes', 's.status', "yanmu_search_label('case_stage_state', s.status)"],
     filters: { company_id: 'c.company_id', status: 'c.status', priority: 'c.priority' },
   },
   {
@@ -193,9 +204,13 @@ const canRead = (source, permissions) => source.permissions.every((permission) =
 const canSearchField = (field, permissions) =>
   !Object.hasOwn(sensitiveFields, field) || permissions.has(sensitiveFields[field]);
 
-function select(source, query, permissions, term, field, params) {
+function select(source, query, permissions, term, field, params, caseAssignee) {
   const { section, kind, from, scope, id, title, subtitle, details, parent, sortDate, fields, additionalFields, filters } = source;
   const conditions = scope ? [scope] : [];
+  if (section === 'cases' && caseAssignee !== undefined) {
+    conditions.push('c.assignee_user_id = ?');
+    params.push(caseAssignee);
+  }
   let score = '0';
   if (term) {
     const columns = field ? fields[field] : [
@@ -239,11 +254,17 @@ function present(row, today) {
   const key = encodeURIComponent(id);
   let href = `#${section}/${key}`;
   let details = JSON.parse(row.details);
+  if (section === 'cases') details.push(formatHijri(details.at(-1)));
+  if (section === 'people') {
+    const [mobile, email, type, date] = details;
+    const expiryLabel = type === 'saudi' ? 'انتهاء الهوية الوطنية' : 'انتهاء الإقامة';
+    details = [mobile, email, date && `${expiryLabel} · ${date}`, formatHijri(date)];
+  }
   if (section === 'documents') {
     href = `#${kind}/${encodeURIComponent(parent)}/documents/${key}`;
     const [category, reference, authority, date, archived] = details;
     const deadline = kind === 'assets' ? expiryStatus : deadlineStatus;
-    details = [category, reference, authority, date, archived ? 'مؤرشف' : deadline(date, today).label];
+    details = [category, reference, authority, date, formatHijri(date), archived ? 'مؤرشف' : deadline(date, today).label];
   } else if (section === 'attendance') {
     href = `#attendance/${encodeURIComponent(parent)}/${key}`;
   } else if (section === 'cases' && kind === 'stage') {
@@ -270,7 +291,7 @@ export class Search {
       (archived, date, today) => archived ? 'archived' : expiryStatus(date, today).state);
   }
 
-  list(query, permissions) {
+  list(query, permissions, actor) {
     const section = query.get('section') || 'all';
     const field = query.get('field') || '';
     const raw = query.get('q')?.trim() ?? '';
@@ -298,9 +319,11 @@ export class Search {
     const limit = numberParam(query, 'limit', 20, 1, 50);
     const offset = numberParam(query, 'offset', 0, 0, 1_000_000);
     const params = [term, JSON.stringify(term ? term.split(' ') : []), today];
+    const actorId = typeof actor?.id === 'string' && actor.id ? actor.id : null;
+    const caseAssignee = actorId && permissions.has('users:admin') ? undefined : actorId;
     const branches = available.map((source) => {
       if (source.section === 'audit') params.push(JSON.stringify(this.auditFor(permissions)));
-      return select(source, query, permissions, term, field, params);
+      return select(source, query, permissions, term, field, params, caseAssignee);
     });
     const order = 'score, section_order, sort_date DESC, title COLLATE NOCASE, kind, parent_id, id';
     const rows = this.db.prepare(`

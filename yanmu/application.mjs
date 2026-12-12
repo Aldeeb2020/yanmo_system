@@ -7,8 +7,11 @@ import { Cases } from './features/cases/service.mjs';
 import { CaseFiles } from './features/cases/files.mjs';
 import { CompanyDocuments } from './features/documents/company.mjs';
 import { RecordDocuments } from './features/documents/records.mjs';
+import { PersonalBoard } from './features/personal-board/service.mjs';
+import { Rentals } from './features/rentals/service.mjs';
 import { DocumentVersions } from './features/documents/versions.mjs';
 import { Search } from './features/search/service.mjs';
+import { Settings } from './features/settings/service.mjs';
 import { Trash } from './features/trash/service.mjs';
 import { Utilities } from './features/utilities/service.mjs';
 import { fileRootFor } from './files/snapshot.mjs';
@@ -22,6 +25,9 @@ export async function createApp({ dbPath, demo = false, host = '127.0.0.1', secu
   store.files = files;
   const cases = new Cases(store, new CaseFiles(store, files));
   const utilities = new Utilities(store);
+  const rentals = new Rentals(store);
+  const personalBoard = new PersonalBoard(store);
+  const settings = new Settings(store);
   const trash = new Trash(store, files);
   store.trash = trash;
   accounts.trash = trash;
@@ -56,23 +62,24 @@ export async function createApp({ dbPath, demo = false, host = '127.0.0.1', secu
     throw error;
   }
   const dashboardFor = (permissions) => {
-    const dashboard = store.dashboard(permissions);
+    const { sources } = settings.followUp();
+    const dashboard = store.dashboard(permissions, sources);
     function addItems(key, items) {
       dashboard.counts.alerts += items.length;
       dashboard.groups.push({ key, items });
     }
     if (permissions.has('assets:view')) {
-      const { count, items } = assets.alerts(permissions);
+      const { count, items } = assets.alerts(permissions, { includeItems: sources.assets });
       dashboard.counts.assets = count;
-      addItems('assets', items);
+      if (sources.assets) addItems('assets', items);
     }
-    if (permissions.has('owners:view') && permissions.has('company_docs:view')) {
+    if (sources.company_documents && permissions.has('owners:view') && permissions.has('company_docs:view')) {
       addItems('company_documents', companyDocuments.alerts(permissions));
     }
-    if (permissions.has('cars:view') && permissions.has('record_docs:view')) {
+    if (sources.car_documents && permissions.has('cars:view') && permissions.has('record_docs:view')) {
       addItems('car_documents', recordDocuments.alerts('cars', permissions));
     }
-    if (permissions.has('people:view') && permissions.has('record_docs:view') && permissions.has('sensitive:view')) {
+    if (sources.people_documents && permissions.has('people:view') && permissions.has('record_docs:view') && permissions.has('sensitive:view')) {
       addItems('people_documents', recordDocuments.alerts('people', permissions));
     }
     return dashboard;
@@ -87,7 +94,7 @@ export async function createApp({ dbPath, demo = false, host = '127.0.0.1', secu
   const search = new Search(store.db, auditFor);
   const services = {
     store, accounts, trash, assets, attendance, companyDocuments, recordDocuments,
-    versions, cases, utilities, search, dashboardFor, auditFor,
+    versions, cases, utilities, rentals, personalBoard, search, settings, dashboardFor, auditFor,
   };
   const server = createHttpServer({ services, demo, host, secureCookie, origin, lanSubnet });
   server.on('close', () => store.close());

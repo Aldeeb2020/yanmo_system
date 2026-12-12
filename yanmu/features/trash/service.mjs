@@ -8,7 +8,7 @@ const documentParents = {
 };
 const dates = { attendance_terms: 'effective_month', attendance_days: 'date' };
 const tables = new Set([...recordKinds, ...Object.keys(documentParents), ...Object.keys(dates),
-  'attendance_employees', 'attendance_company_settings']);
+  'attendance_employees', 'attendance_company_settings', 'personal_board_cards']);
 
 function requireAdmin(permissions) {
   if (!permissions.has('users:admin')) throw new DomainError('سلة المحذوفات متاحة لإدارة النظام.', 403);
@@ -48,6 +48,7 @@ export class Trash {
       title = original.name;
       if (kind === 'people') collect('owners', 'person_id = ?', recordId);
       if (kind === 'owners' && includeSettings) collect('attendance_company_settings', 'company_id = ?', recordId);
+      if (kind === 'users') collect('personal_board_cards', 'user_id = ?', recordId);
     } else if (Object.hasOwn(documentParents, kind)) {
       const parentColumn = documentParents[kind];
       const scope = kind === 'record_documents' ? ' AND kind = ?' : '';
@@ -108,6 +109,11 @@ export class Trash {
 
   insertSnapshot({ table, row }) {
     if (!tables.has(table)) throw new Error('Unsupported table in trash snapshot.');
+    if (table === 'assets' && this.store.assetOwnerSchema() === 30 && row.owner_type === 'company' && !row.owner_company_id) {
+      const company = this.db.prepare("SELECT id, name FROM owners WHERE id = ? AND type = 'company'").get(row.company_id ?? null);
+      if (!company) throw conflict();
+      row = { ...row, owner_company_id: company.id, owner_name: company.name };
+    }
     if (table === 'record_documents') {
       if (row.kind !== 'cars' && row.kind !== 'people') throw new Error('Invalid record document kind.');
       if (!this.db.prepare(`SELECT 1 FROM ${row.kind} WHERE id = ?`).get(row.record_id)) throw conflict();

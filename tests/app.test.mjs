@@ -218,18 +218,91 @@ test('the company registry validates, stores and exposes independent business nu
   assert.equal(edited.unified_number, original.unified_number);
 });
 
-test('employee validation, residence alerts and server-enforced permissions', async (t) => {
+test('a person can be added by name alone and optional details can be added or cleared later', async (t) => {
+  const { admin } = await fixtures(t);
+  const first = await admin.add('people', { name: '  فرد جديد  ' });
+  const second = await admin.add('people', {
+    name: 'فرد جديد آخر', type: '', doc_number: '', birth_date: '', address: '', mobile: '', email: '', bank_account: '', iban: '',
+  });
+  assert.notEqual(first.id, second.id);
+  assert.equal(first.name, 'فرد جديد');
+  for (const person of [first, second]) {
+    assert.equal(person.type, null);
+    assert.equal(person.doc_number, null);
+  }
+  const missing = await admin.request('people', { method: 'POST', body: { name: '   ' }, status: 400 });
+  assert.deepEqual(Object.keys(missing.fields), ['name']);
+
+  const path = `people/${first.id}`;
+  const updated = await admin.request(path, { method: 'PATCH', body: { doc_number: '1004286108', email: 'new@example.com' } });
+  assert.equal(updated.doc_number, '1004286108');
+  assert.equal(updated.type, null);
+  const duplicate = await admin.request('people', {
+    method: 'POST', body: { name: 'فرد برقم مكرر', doc_number: updated.doc_number }, status: 409,
+  });
+  assert.ok(duplicate.fields.doc_number);
+  const cleared = await admin.request(path, { method: 'PATCH', body: { doc_number: '', email: '' } });
+  assert.equal(cleared.doc_number, null);
+  assert.equal(cleared.email, '');
+});
+
+test('the people registry sorts applicable identity expirations before missing dates', async (t) => {
+  const { admin, dbPath } = await fixtures(t);
+  const prefix = 'Expiry order fixture';
+  const add = (suffix, fields) => admin.add('people', { name: `${prefix} ${suffix}`, ...fields });
+  const noDate = await add('A', { type: 'saudi' });
+  const unclassified = await add('B');
+  const emptyDate = await add('C', { type: 'expat' });
+  const sameDate = dateAfter(5);
+  const thirdTie = await add('E', { type: 'saudi', national_id_expiry: sameDate });
+  const firstTie = await add('D', { type: 'expat', residency_expiry: sameDate });
+  const secondTie = await add('D', { type: 'saudi', national_id_expiry: sameDate });
+  const far = await add('F', { type: 'expat', residency_expiry: dateAfter(45) });
+  const overdue = await add('Y', { type: 'expat', residency_expiry: dateAfter(-1) });
+  const upcoming = await add('Z', { type: 'saudi', national_id_expiry: dateAfter(2) });
+
+  const db = new DatabaseSync(dbPath);
+  try {
+    // Retained legacy rows can have an empty date or an expiry with no classified identity type.
+    const update = db.prepare('UPDATE people SET residency_expiry = ? WHERE id = ?');
+    update.run('', emptyDate.id);
+    update.run(dateAfter(-90), unclassified.id);
+  } finally {
+    db.close();
+  }
+
+  const tied = [firstTie.id, secondTie.id].sort();
+  const expected = [overdue.id, upcoming.id, ...tied, thirdTie.id, far.id, noDate.id, unclassified.id, emptyDate.id];
+  const ids = new Set(expected);
+  const all = await admin.request('people');
+  assert.deepEqual(all.filter(({ id }) => ids.has(id)).map(({ id }) => id), expected);
+
+  const search = async (filters) => (
+    await admin.request('people?' + new URLSearchParams({ q: prefix, ...filters }))
+  ).map(({ id }) => id);
+  assert.deepEqual(await search(), expected);
+  assert.deepEqual(await search({ limit: 2, offset: 2 }), tied);
+  assert.deepEqual(await search({ identity_status: 'soon' }), [upcoming.id, ...tied, thirdTie.id]);
+  assert.deepEqual(await search({ type: 'expat' }), [overdue.id, firstTie.id, far.id, emptyDate.id]);
+
+  const { people } = await admin.request('options');
+  assert.deepEqual(people.filter(({ id }) => ids.has(id)).map(({ id }) => id), [
+    noDate.id, unclassified.id, emptyDate.id, ...tied, thirdTie.id, far.id, overdue.id, upcoming.id,
+  ]);
+});
+
+test('employee validation, identity and residence alerts, and server-enforced permissions', async (t) => {
   const { origin, admin } = await fixtures(t);
   const expatFields = person('expat', '2');
-  const missing = await admin.request('people', { method: 'POST', body: expatFields, status: 400 });
-  assert(missing.fields.residency_expiry);
   const invalid = await admin.request('people', {
     method: 'POST', status: 400, body: {
       ...expatFields, residency_expiry: dateAfter(1), mobile: '123', email: 'bad', iban: 'SA0000',
     },
   });
   assert(invalid.fields.mobile && invalid.fields.email && invalid.fields.iban);
-  const expat = await admin.add('people', { ...expatFields, residency_expiry: dateAfter(1) });
+  const expat = await admin.add('people', expatFields);
+  assert.equal(expat.statuses.residency.state, 'missing');
+  await admin.request(`people/${expat.id}`, { method: 'PATCH', body: { residency_expiry: dateAfter(1) } });
   const duplicate = await admin.request('people', {
     method: 'POST', status: 409, body: { ...expatFields, residency_expiry: dateAfter(1) },
   });
@@ -237,11 +310,29 @@ test('employee validation, residence alerts and server-enforced permissions', as
   const employee = await admin.request("people/" + expat.id);
   assert.equal(employee.bank_account, expatFields.bank_account);
   assert.equal(employee.statuses.residency.state, 'soon');
+  assert.equal(employee.national_id_expiry, null);
+  const saudi = await admin.add('people', { name: 'فرد سعودي لاختبار الهوية', type: 'saudi' });
+  assert.equal(saudi.statuses.national_id.state, 'missing');
+  const invalidIdDate = await admin.request(`people/${saudi.id}`, {
+    method: 'PATCH', body: { national_id_expiry: '2025-02-30' }, status: 400,
+  });
+  assert.ok(invalidIdDate.fields.national_id_expiry);
+  const renewed = await admin.request(`people/${saudi.id}`, {
+    method: 'PATCH', body: { national_id_expiry: dateAfter(2) },
+  });
+  assert.deepEqual([renewed.national_id_expiry, renewed.residency_expiry], [dateAfter(2), null]);
+  assert.equal(renewed.statuses.national_id.state, 'soon');
   const dashboard = await admin.request('dashboard');
   const group = dashboard.groups.find(({ key }) => key === 'residency');
   assert(group.items.some(({ id, kind }) => id === expat.id && kind === 'people'));
+  const nationalAlerts = dashboard.groups.find(({ key }) => key === 'national_id');
+  assert(nationalAlerts.items.some(({ id, kind, date }) => id === saudi.id && kind === 'people' && date === dateAfter(2)));
   const employees = await admin.request('people?type=expat&residency_status=soon');
   assert(employees.some(({ id }) => id === expat.id));
+  assert(!employees.some(({ id }) => id === saudi.id));
+  const expiring = await admin.request('people?identity_status=soon');
+  assert(expiring.some(({ id }) => id === expat.id));
+  assert(expiring.some(({ id }) => id === saudi.id));
   const owner = await admin.add('owners', company('3'));
   const vehicle = await admin.add('cars', car('3', owner.id, { driver_id: expat.id }));
 
@@ -252,6 +343,7 @@ test('employee validation, residence alerts and server-enforced permissions', as
   for (const field of ['doc_number', 'bank_account', 'iban']) {
     assert(!Object.hasOwn(visibleEmployee, field));
   }
+  assert.equal((await viewer.request(`people/${saudi.id}`)).national_id_expiry, dateAfter(2));
   const visibleVehicle = await viewer.request("cars/" + vehicle.id);
   assert.equal(visibleVehicle.owner.cr_number, owner.cr_number);
   assert(!Object.hasOwn(visibleVehicle.driver, 'doc_number'));

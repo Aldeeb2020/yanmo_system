@@ -3,13 +3,17 @@ import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
-import { carDocumentCategories, cleanRecord, companyFields, sensitiveRecordFields } from '../features/records/input.mjs';
+import { carDocumentCategories, cleanRecord, companyFields, personDocumentCategories, sensitiveRecordFields } from '../features/records/input.mjs';
 import { DomainError, expiry_status, mobileNumber, normalizeDigits, riyadhDay, shiftDay } from '../shared/domain.mjs';
 import { validation } from '../shared/input.mjs';
 
 export { DomainError, expiry_status, expiryStatus, mobileNumber, riyadhDay } from '../shared/domain.mjs';
 
 const migrations = fileURLToPath(new URL('../migrations/', import.meta.url));
+const tableRebuildMigrations = [
+  '026_people_optional_details.sql', '029_asset_registered_owners.sql', '030_asset_legal_owners.sql',
+  '031_attachment_size_limit.sql',
+];
 const carOwnerLinkPrefix = 'car-owner-';
 const kinds = ['cars', 'people', 'owners'];
 const statuses = ['valid', 'soon', 'today', 'expired', 'missing'];
@@ -67,7 +71,8 @@ function present(kind, row, permissions, today) {
     result.driver_name = row.driver_name ?? row.driver_label ?? null;
     result.statuses = Object.fromEntries(carDocumentCategories.map((document) => [document, expiry_status(row[`${document}_expiry`], today)]));
   } else if (kind === 'people') {
-    result.statuses = row.type === 'expat' ? { residency: expiry_status(row.residency_expiry, today) } : {};
+    const document = personDocumentCategories[row.type];
+    result.statuses = document ? { [document]: expiry_status(row[`${document}_expiry`], today) } : {};
   }
   return result;
 }
@@ -110,7 +115,13 @@ export class Store {
 
   migrate(target) {
     const files = readdirSync(migrations).filter((file) => /^\d{3}_.+\.sql$/.test(file)).sort();
-    return this.transaction(() => {
+    const hasHistory = this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'schema_migrations'").get();
+    const rebuildsTable = tableRebuildMigrations.some((file) => {
+      const version = files.indexOf(file) + 1;
+      return version > 0 && (target === undefined || target >= version) &&
+        !(hasHistory && this.db.prepare('SELECT 1 FROM schema_migrations WHERE version = ?').get(version));
+    });
+    const applyMigrations = () => {
       this.db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
         version INTEGER PRIMARY KEY, filename TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
       )`);
@@ -134,11 +145,29 @@ export class Store {
         this.db.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?, ?)').run(version, filename, checksum, new Date().toISOString());
         applied.push(version);
       }
+      if (rebuildsTable && this.db.prepare('PRAGMA foreign_key_check').get()) {
+        throw new Error('Database migration left invalid foreign-key references.');
+      }
       return applied;
-    });
+    };
+    if (!rebuildsTable) return this.transaction(applyMigrations);
+
+    // Rebuilding the referenced table must leave its child records in place.
+    this.db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      return this.transaction(applyMigrations);
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON');
+    }
   }
 
-  list(kind, query, permissions) {
+  assetOwnerSchema() {
+    const columns = new Set(this.db.prepare("SELECT name FROM pragma_table_info('assets')").all().map(({ name }) => name));
+    if (!columns.has('owner_company_id')) return 6;
+    return columns.has('company_id') ? 29 : 30;
+  }
+
+  list(kind, query, permissions, userId = null) {
     checkKind(kind);
     checkPermission(permissions, `${kind}:view`);
     const conditions = [];
@@ -157,18 +186,32 @@ export class Store {
       for (const key of carDocumentCategories) dateCondition(conditions, params, `c.${key}_expiry`, query[`${key}_status`], today);
     } else if (kind === 'people') {
       select = 'SELECT * FROM people';
-      order = ' ORDER BY name, id';
+      const hasNationalIdExpiry = this.db.prepare("SELECT 1 FROM pragma_table_info('people') WHERE name = 'national_id_expiry'").get();
+      const identityExpiry = hasNationalIdExpiry
+        ? "CASE type WHEN 'saudi' THEN national_id_expiry WHEN 'expat' THEN residency_expiry END"
+        : "CASE WHEN type = 'expat' THEN residency_expiry END";
+      order = ` ORDER BY nullif(${identityExpiry}, '') ASC NULLS LAST, name, id`;
       const searchFields = ['name', 'mobile'];
       if (permissions.has('sensitive:view')) searchFields.push('doc_number');
       addSearch(conditions, params, searchFields, query.q, [['mobile', mobileNumber(normalizeDigits(String(query.q ?? '').trim()))]]);
       if (['saudi', 'expat'].includes(query.type)) { conditions.push('type = ?'); params.push(query.type); }
+      if (statuses.includes(query.identity_status)) {
+        conditions.push("type IN ('saudi', 'expat')");
+        dateCondition(conditions, params, identityExpiry, query.identity_status, today);
+      }
       if (statuses.includes(query.residency_status)) {
         conditions.push("type = 'expat'");
         dateCondition(conditions, params, 'residency_expiry', query.residency_status, today);
       }
     } else {
-      select = `SELECT * FROM (${companySelect})`;
-      order = ' ORDER BY name, id';
+      select = `SELECT company.* FROM (${companySelect}) company`;
+      order = ' ORDER BY company.name, company.id';
+      if (userId) {
+        select += ` LEFT JOIN company_visits visit ON visit.company_id = company.id AND visit.user_id = ?
+          LEFT JOIN company_creation_order created ON created.company_id = company.id`;
+        order = ' ORDER BY visit.sequence DESC, created.sequence ASC NULLS LAST, company.id';
+        params.push(userId);
+      }
       addSearch(conditions, params, ['name', 'cr_number', 'unified_number', 'city'], query.q);
     }
     const where = conditions.length ? ` WHERE ${conditions.join(' AND ')}` : '';
@@ -178,6 +221,15 @@ export class Store {
     const pagination = page.length ? ' LIMIT ? OFFSET ?' : '';
     return this.db.prepare(select + where + order + pagination).all(...params, ...page)
       .map((row) => present(kind, row, permissions, today));
+  }
+
+  visitCompany(id, userId, permissions) {
+    checkPermission(permissions, 'owners:view');
+    const result = this.db.prepare(`INSERT INTO company_visits (user_id, company_id)
+      SELECT ?, id FROM owners WHERE id = ? AND type = 'company'
+      ON CONFLICT (user_id, company_id) DO UPDATE SET sequence = excluded.sequence`).run(userId, id);
+    if (!result.changes) throw new DomainError('السجل غير موجود.', 404);
+    return { ok: true };
   }
 
   refs(kind, permissions) {
@@ -256,7 +308,8 @@ export class Store {
       if (record.driver_id && !this.db.prepare('SELECT 1 FROM people WHERE id = ?').get(record.driver_id)) errors.driver_id = 'اختر شخصًا مسجلًا.';
       if (this.db.prepare('SELECT 1 FROM cars WHERE plate = ? AND id <> ?').get(record.plate, recordId)) duplicate('plate', 'رقم اللوحة مسجل مسبقًا.');
     }
-    if (kind === 'people' && this.db.prepare('SELECT 1 FROM people WHERE type = ? AND doc_number = ? AND id <> ?').get(record.type, record.doc_number, recordId)) {
+    if (kind === 'people' && record.doc_number && this.db.prepare('SELECT 1 FROM people WHERE type IS ? AND doc_number = ? AND id <> ?')
+      .get(record.type, record.doc_number, recordId)) {
       duplicate('doc_number', 'رقم الوثيقة مسجل مسبقًا لهذا النوع.');
     }
     if (kind === 'owners') {
@@ -275,7 +328,10 @@ export class Store {
         .run(record.owner_id, record.owner_person_id);
     }
     const writesDriverLabel = kind === 'cars' && (record.driver_label !== null || prior?.driver_label !== undefined);
-    const columns = writesDriverLabel ? [...fields[kind], 'driver_label'] : fields[kind];
+    const columns = [...fields[kind]];
+    if (writesDriverLabel) columns.push('driver_label');
+    // Only mention this nullable column when there is a date to save or clear, including in legacy fixtures.
+    if (kind === 'people' && (record.national_id_expiry != null || prior?.national_id_expiry != null)) columns.push('national_id_expiry');
     const changed = prior ? columns.filter((key) => prior[key] !== record[key]) : columns;
     if (!prior) {
       this.db.prepare(`INSERT INTO ${kind} (id, ${columns.join(', ')}) VALUES (${Array(columns.length + 1).fill('?').join(', ')})`)
@@ -285,7 +341,7 @@ export class Store {
         .run(...changed.map((key) => record[key]), recordId);
     }
     this.files?.ensureRecord(kind, recordId, record.name, Boolean(prior && changed.includes('name')));
-    if (kind === 'owners' && prior && changed.includes('name')) this.files?.syncCompanyAssets(recordId);
+    if (['owners', 'people'].includes(kind) && prior && changed.includes('name')) this.files?.syncOwnedAssets(kind, recordId);
     if (changed.length) this.audit(prior ? 'update' : 'create', kind, recordId, actor,
       kind === 'owners' ? changed.filter((key) => key !== 'doc_type' && key !== 'doc_number') : changed);
     return recordId;
@@ -297,9 +353,11 @@ export class Store {
       const companyOnly = kind === 'owners' ? " AND type = 'company'" : '';
       if (!this.db.prepare(`SELECT 1 FROM ${kind} WHERE id = ?${companyOnly}`).get(id)) throw new DomainError('السجل غير موجود.', 404);
       const carOwnerLink = `${carOwnerLinkPrefix}${id}`;
+      const assetSchema = kind !== 'cars' && this.assetOwnerSchema();
+      const retainedFormerCompany = kind === 'owners' && assetSchema < 30 &&
+        this.db.prepare('SELECT 1 FROM assets WHERE company_id = ?').get(id);
       const blocked = kind === 'owners' ? (
         this.db.prepare('SELECT 1 FROM cars WHERE owner_id = ?').get(id) ||
-        this.db.prepare('SELECT 1 FROM assets WHERE company_id = ?').get(id) ||
         this.db.prepare('SELECT 1 FROM company_documents WHERE company_id = ?').get(id) ||
         (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cases'").get() &&
           this.db.prepare('SELECT 1 FROM cases WHERE company_id = ?').get(id))
@@ -309,7 +367,12 @@ export class Store {
             (o.id <> ? OR EXISTS (SELECT 1 FROM cars WHERE owner_id = o.id))`).get(id, carOwnerLink));
       const hasDocuments = this.files && ['cars', 'people'].includes(kind) &&
         this.db.prepare('SELECT 1 FROM record_documents WHERE kind = ? AND record_id = ?').get(kind, id);
-      if (blocked || hasDocuments) throw new DomainError('السجل مرتبط بسجلات أخرى ويجب إزالة الارتباط قبل الحذف.', 409);
+      const ownerColumn = kind === 'owners' ? 'owner_company_id' : 'owner_person_id';
+      const ownsAsset = assetSchema >= 29 &&
+        this.db.prepare(`SELECT 1 FROM assets WHERE ${ownerColumn} = ?`).get(id);
+      if (blocked || hasDocuments || ownsAsset || retainedFormerCompany) {
+        throw new DomainError('السجل مرتبط بسجلات أخرى ويجب إزالة الارتباط قبل الحذف.', 409);
+      }
       if (kind !== 'cars') {
         const field = kind === 'owners' ? 'company_id' : 'person_id';
         if (this.db.prepare(`SELECT 1 FROM attendance_employees WHERE ${field} = ?`).get(id)) {
@@ -334,7 +397,7 @@ export class Store {
       .map((event) => ({ ...event, changed_fields: JSON.parse(event.changed_fields) }));
   }
 
-  dashboard(permissions) {
+  dashboard(permissions, sources = {}) {
     const today = riyadhDay();
     const threshold = shiftDay(today, 30);
     const counts = { cars: 0, owners: 0, people: 0, alerts: 0 };
@@ -345,6 +408,7 @@ export class Store {
     const groups = [];
     if (permissions.has('cars:view')) {
       for (const key of carDocumentCategories) {
+        if (sources[key] === false) continue;
         const column = `${key}_expiry`;
         const rows = this.db.prepare(`SELECT id, name, plate AS subtitle, ${column} AS date FROM cars
           WHERE ${column} <> '' AND ${column} < ? ORDER BY ${column}, name, id`).all(threshold);
@@ -352,9 +416,14 @@ export class Store {
       }
     }
     if (permissions.has('people:view')) {
-      const rows = this.db.prepare(`SELECT id, name, residency_expiry AS date FROM people
-        WHERE type = 'expat' AND residency_expiry <> '' AND residency_expiry < ? ORDER BY residency_expiry, name, id`).all(threshold);
-      groups.push({ key: 'residency', items: rows.map((row) => ({ ...row, kind: 'people', subtitle: 'غير سعودي', status: expiry_status(row.date, today) })) });
+      for (const [type, key] of Object.entries(personDocumentCategories)) {
+        if (sources[key] === false) continue;
+        const column = `${key}_expiry`;
+        const subtitle = type === 'saudi' ? 'سعودي' : 'غير سعودي';
+        const rows = this.db.prepare(`SELECT id, name, ${column} AS date FROM people
+          WHERE type = '${type}' AND ${column} <> '' AND ${column} < ? ORDER BY ${column}, name, id`).all(threshold);
+        groups.push({ key, items: rows.map((row) => ({ ...row, kind: 'people', subtitle, status: expiry_status(row.date, today) })) });
+      }
     }
     for (const group of groups) counts.alerts += group.items.length;
     return { counts, groups };

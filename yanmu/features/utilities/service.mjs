@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { input, requireBody, validation } from '../../shared/input.mjs';
 import { DomainError, expiryStatus, normalizeDigits, riyadhDay } from '../../shared/domain.mjs';
+import { assetOwnerNameSql, assetOwnershipSource } from '../assets/service.mjs';
 
 const kinds = ['water', 'electricity', 'internet'];
 const maxAmount = 9_999_999_999;
@@ -94,7 +95,7 @@ function serviceFilter(query, monthly = false) {
     const accountFields = monthly ? ', h.account_number, b.account_number' : '';
     const history = monthly ? '' : ` OR EXISTS (SELECT 1 FROM utility_accounts p
       WHERE p.service_id = u.id AND instr(yanmu_search_text(p.account_number), ?) > 0)`;
-    filters.push(`(instr(yanmu_search_text(concat_ws(' ', u.meter_number, u.provider, u.asset_name, u.company_name${accountFields})), ?) > 0${history})`);
+    filters.push(`(instr(yanmu_search_text(concat_ws(' ', u.meter_number, u.provider, u.asset_name, u.owner_name${accountFields})), ?) > 0${history})`);
     values.push(term);
     if (!monthly) values.push(term);
   }
@@ -128,11 +129,11 @@ function reportTotals(rows) {
   const summary = billTotals();
   const groups = { by_service: new Map(), by_company: new Map(), by_facility: new Map() };
   for (const row of rows) {
-    const { service, company_id, company_name, asset_id, asset_name } = row;
+    const { service, company_id, company_name, asset_id, asset_name, owner_name } = row;
     const groupKeys = [
       [groups.by_service, service, { service }],
-      [groups.by_company, company_id, { company_id, company_name }],
-      [groups.by_facility, asset_id, { asset_id, asset_name, company_id, company_name }],
+      [groups.by_company, company_id, { company_id, company_name: company_name || 'أصول يملكها أفراد' }],
+      [groups.by_facility, asset_id, { asset_id, asset_name, company_id, company_name, owner_name }],
     ];
     addBill(summary, row);
     for (const [map, id, header] of groupKeys) {
@@ -152,8 +153,8 @@ export class Utilities {
 
   facilities(permissions) {
     requirePermission(permissions);
-    return this.db.prepare(`SELECT a.id, a.name, a.company_id, c.name AS company_name
-      FROM assets a JOIN owners c ON c.id = a.company_id ORDER BY c.name, a.name, a.id`).all();
+    return this.db.prepare(`SELECT a.id, a.name, oc.id AS company_id, oc.name AS company_name,
+      ${assetOwnerNameSql} AS owner_name FROM ${assetOwnershipSource} ORDER BY owner_name, a.name, a.id`).all();
   }
 
   summary(filters = [], values = []) {
@@ -392,7 +393,7 @@ export class Utilities {
     filters.push("(h.id IS NOT NULL OR date(u.created_at, '+3 hours') <= ?)",
       "(u.archived_at IS NULL OR date(u.archived_at, '+3 hours') >= ? OR b.id IS NOT NULL)");
     const rows = this.db.prepare(`SELECT u.id AS service_id, h.id AS account_id, u.asset_id, u.asset_name,
-      u.company_id, u.company_name, u.service, u.meter_number, u.provider, u.archived,
+      u.company_id, u.company_name, u.owner_name, u.service, u.meter_number, u.provider, u.archived,
       coalesce(b.account_number, h.account_number) AS account_number, h.effective_from, h.effective_to,
       b.id AS bill_id, b.amount_halalas, b.due_date, b.paid_at, b.notes,
       CASE WHEN h.id IS NULL THEN 'no_account' WHEN b.id IS NULL THEN 'missing'
