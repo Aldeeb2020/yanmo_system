@@ -19,8 +19,8 @@ let shell;
 let attendanceView;
 const compactWorkspace = matchMedia('(max-width: 900px)');
 
-const sectionNames = { dashboard: 'لوحة المتابعة', search: 'بحث', 'personal-board': 'لوحة الملاحظات', cases: 'متابعة المعاملات', utilities: 'الفواتير والعدادات', rentals: 'إدارة الإيجارات', cars: 'سيارات الشركة', owners: 'سجل الشركات', assets: 'الأصول العقارية', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات', record_documents: 'مستندات السيارات والأفراد', people: 'أفراد الشركة', attendance: 'الحضور والرواتب', settings: 'إعدادات النظام', users: 'الحسابات والصلاحيات', audit: 'سجل النشاط', trash: 'سلة المحذوفات' };
-const sectionIcons = { dashboard: 'grid', search: 'search', 'personal-board': 'stickyNote', cases: 'workflow', utilities: 'meter', rentals: 'key', cars: 'car', owners: 'building', assets: 'property', asset_documents: 'file', company_documents: 'file', record_documents: 'file', people: 'users', attendance: 'clock', settings: 'settings', users: 'shield', audit: 'history', trash: 'trash' };
+const sectionNames = { dashboard: 'لوحة المتابعة', search: 'بحث', 'personal-board': 'لوحة الملاحظات', cases: 'متابعة المعاملات', utilities: 'الفواتير والعدادات', rentals: 'إدارة الإيجارات', archive: 'الأرشيف', archive_files: 'ملف أرشيف', cars: 'سيارات الشركة', owners: 'سجل الشركات', assets: 'الأصول العقارية', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات', record_documents: 'مستندات السيارات والأفراد', people: 'أفراد الشركة', attendance: 'الحضور والرواتب', settings: 'إعدادات النظام', users: 'الحسابات والصلاحيات', audit: 'سجل النشاط', trash: 'سلة المحذوفات' };
+const sectionIcons = { dashboard: 'grid', search: 'search', 'personal-board': 'stickyNote', cases: 'workflow', utilities: 'meter', rentals: 'key', archive: 'archive', archive_files: 'archive', cars: 'car', owners: 'building', assets: 'property', asset_documents: 'file', company_documents: 'file', record_documents: 'file', people: 'users', attendance: 'clock', settings: 'settings', users: 'shield', audit: 'history', trash: 'trash' };
 const recordKinds = ['owners', 'assets', 'cars', 'people'];
 const docs = { insurance: 'التأمين', inspection: 'الفحص الدوري', registration: 'الاستمارة', national_id: 'الهوية الوطنية', residency: 'الإقامة', assets: 'مستندات العقارات', company_documents: 'وثائق الشركات', car_documents: 'مرفقات السيارات', people_documents: 'مرفقات الأفراد' };
 const docIcons = { insurance: 'shield', inspection: 'check', registration: 'file', national_id: 'shield', residency: 'user', assets: 'property', company_documents: 'file', car_documents: 'car', people_documents: 'user' };
@@ -137,6 +137,7 @@ function showShell() {
         ${nav('search')}
         ${nav('dashboard')}
         ${nav('personal-board')}
+        ${can('archive:view') ? nav('archive') : ''}
         ${can('cases:view') ? nav('cases') : ''}
         ${can('rentals:view') ? nav('rentals') : ''}
         ${can('utilities:view') ? nav('utilities') : ''}
@@ -210,6 +211,10 @@ function reportButton(kind, id, label = 'معاينة وطباعة تقرير PD
 
 const lazySections = {
   'personal-board': async () => (await import('/personal-board.js')).renderPersonalBoard,
+  archive: async () => {
+    try { return (await import('/archive.js')).renderArchive; }
+    catch { throw new Error('تعذّر تحميل الأرشيف. تأكد من إعادة تشغيل خادم ينمو بعد التحديث، ثم حدّث الصفحة.'); }
+  },
   cases: async () => (await import('/cases.js')).renderCases,
   utilities: async () => (await import('/utilities.js')).renderUtilities,
   rentals: async () => (await import('/rentals.js')).renderRentals,
@@ -441,6 +446,8 @@ const permissions = {
   'cases:edit': 'إدارة المعاملات ومراحلها ومرفقاتها',
   'utilities:view': 'عرض العدادات والحسابات والفواتير وتنزيل التقارير',
   'utilities:edit': 'إدارة العدادات والحسابات وإدخال الفواتير',
+  'archive:view': 'عرض الأرشيف والبحث في الملفات وتنزيل الفهرس',
+  'archive:edit': 'إضافة ملفات الأرشيف وتعديلها ونقلها وحذفها',
   'rentals:view': 'عرض الإيجارات والتحصيل وتنزيل التقارير',
   'rentals:edit': 'إدارة عقارات الإيجارات والوحدات والعقود والدفعات',
   'sensitive:view': 'عرض هوية الأفراد وبياناتهم البنكية', 'users:admin': 'إدارة الحسابات والصلاحيات',
@@ -525,6 +532,7 @@ async function renderUsers(root, searchId) {
 }
 
 const auditFields = {
+  cabinet_no: 'رقم الدولاب', file_no: 'رقم الملف', extra_notes: 'ملاحظات إضافية',
   owner_id: 'المالك المسجّل', driver_id: 'المستخدم الفعلي', insurance_expiry: 'انتهاء التأمين',
   inspection_expiry: 'انتهاء الفحص الدوري', registration_expiry: 'انتهاء الاستمارة',
   national_id_expiry: 'انتهاء الهوية الوطنية', residency_expiry: 'انتهاء الإقامة', name: 'الاسم', type: 'النوع', person_id: 'سجل الفرد المرتبط',
@@ -555,7 +563,7 @@ const auditFields = {
 async function renderAudit(root, searchId) {
   const entries = await api('/api/audit');
   if (!root.isConnected) return;
-  const actions = { create: 'إضافة سجل', update: 'تعديل سجل', delete: 'حذف سجل', import: 'استيراد حضور' };
+  const actions = { create: 'إضافة سجل', update: 'تعديل سجل', delete: 'حذف سجل', import: 'استيراد حضور', restore: 'استرجاع سجل', archive_import: 'استيراد الأرشيف' };
   const auditDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh',
   });
@@ -577,7 +585,7 @@ async function renderAudit(root, searchId) {
 async function renderTrash(root, searchId) {
   let entries = await api('/api/trash');
   if (!root.isConnected) return;
-  const types = { cars: 'سيارة', people: 'فرد', owners: 'شركة', assets: 'أصل عقاري', users: 'حساب',
+  const types = { archive_files: 'ملف أرشيف', cars: 'سيارة', people: 'فرد', owners: 'شركة', assets: 'أصل عقاري', users: 'حساب',
     asset_documents: 'مستند عقاري', company_documents: 'مستند شركة', record_documents: 'مستند سيارة أو فرد',
     attachments: 'مرفق', attendance_employees: 'ملف حضور موظف', attendance_terms: 'شروط الراتب والدوام',
     attendance_days: 'سجل حضور يومي', attendance_company_settings: 'إعدادات حضور الشركة' };

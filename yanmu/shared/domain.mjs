@@ -39,6 +39,16 @@ export function normalizeDigits(value) {
   return value.replace(/[٠-٩۰-۹]/g, (digit) => String(digit.codePointAt(0) % 16));
 }
 
+export function normalizeSearch(value) {
+  return normalizeDigits(String(value ?? '').normalize('NFKC'))
+    .toLowerCase()
+    .replace(/[\u0610-\u061a\u0640\u064b-\u065f\u0670]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function mobileNumber(value) {
   const number = value.replace(/[\s()-]/g, '');
   const match = number.match(/^(?:0|\+966|00966|966)(5[0-9]{8})$/);

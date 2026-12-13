@@ -1,3 +1,4 @@
+import { archiveAudit } from '../features/archive/service.mjs';
 import { documentCategoryLabels } from '../features/documents/categories.mjs';
 import { DomainError } from '../shared/domain.mjs';
 import { documentFilename } from '../files/storage.mjs';
@@ -9,7 +10,7 @@ const labels = {
   asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات',
   record_documents: 'مستندات السيارات والأفراد', company_docs: 'وثائق الشركات',
   record_docs: 'مستندات السيارات والأفراد', sensitive: 'الهوية والبيانات البنكية',
-  attendance: 'الحضور والرواتب',
+  attendance: 'الحضور والرواتب', archive: 'الأرشيف',
 };
 const values = {
   saudi: 'سعودي', expat: 'غير سعودي', company: 'شركة', individual: 'فرد', person: 'فرد',
@@ -26,6 +27,7 @@ const dates = {
   car_documents: 'مستندات السيارات', people_documents: 'مستندات الأفراد',
 };
 const commonFields = {
+  cabinet_no: 'رقم الدولاب', file_no: 'رقم الملف', extra_notes: 'ملاحظات إضافية',
   name: 'الاسم', type: 'النوع', city: 'المدينة', address: 'العنوان', email: 'البريد الإلكتروني',
   notes: 'الملاحظات', state: 'الحالة', mobile: 'رقم الجوال', area: 'المساحة (متر مربع)',
   model: 'الطراز', plate: 'رقم اللوحة', serial: 'الرقم التسلسلي', vin: 'رقم الهيكل',
@@ -51,7 +53,7 @@ const commonFields = {
   actual_in: 'الحضور الفعلي', actual_out: 'الانصراف الفعلي', manual_deduction_cents: 'الخصم اليدوي',
   deduction_override_cents: 'الخصم المحدد',
 };
-const auditActions = { create: 'إضافة', update: 'تعديل', delete: 'حذف', import: 'استيراد' };
+const auditActions = { create: 'إضافة', update: 'تعديل', delete: 'حذف', import: 'استيراد', restore: 'استرجاع', archive_import: 'استيراد الأرشيف' };
 const numberFormat = new Intl.NumberFormat('ar-SA-u-nu-latn');
 
 function localized(map, key) {
@@ -163,7 +165,7 @@ function auditEntries({ store, assets, accounts, recordDocuments, attendance, pe
   const companies = db.prepare("SELECT *, 'company_documents' AS kind FROM company_document_events").all();
   const options = { unlimited: true };
   return [...business, ...companies, ...assets.listAudit(permissions, options), ...recordDocuments.listAudit(permissions, options),
-    ...accounts.listAudit(permissions, options), ...attendance.listAudit(permissions, options)]
+    ...accounts.listAudit(permissions, options), ...attendance.listAudit(permissions, options), ...archiveAudit(db, permissions, options)]
     .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.id - a.id);
 }
 

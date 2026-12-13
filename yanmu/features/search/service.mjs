@@ -1,9 +1,10 @@
 import { assetOwnerNameSql, assetOwnershipSource } from '../assets/service.mjs';
+import { archiveCode } from '../archive/register.mjs';
 import { CASE_STATUSES } from '../cases/statuses.mjs';
 import { deadlineStatus } from '../documents/input.mjs';
 import { documentCategoryLabels } from '../documents/categories.mjs';
 import { formatHijri } from '../../shared/calendars.mjs';
-import { DomainError, expiryStatus, mobileNumber, normalizeDigits, riyadhDay } from '../../shared/domain.mjs';
+import { DomainError, expiryStatus, mobileNumber, normalizeSearch, riyadhDay } from '../../shared/domain.mjs';
 
 const documentPermissions = {
   assets: ['assets:view'],
@@ -18,8 +19,9 @@ const labels = {
   case_state: { ...Object.fromEntries(CASE_STATUSES), archived: 'مؤرشفة' },
   case_stage_state: { pending: 'بانتظار البدء', in_progress: 'قيد التنفيذ', blocked: 'متعثرة', completed: 'مكتملة' },
   utility_service: { water: 'المياه', electricity: 'الكهرباء', internet: 'الإنترنت' },
-  event: { create: 'إضافة سجل', update: 'تعديل سجل', delete: 'حذف سجل', import: 'استيراد حضور' },
+  event: { create: 'إضافة سجل', update: 'تعديل سجل', delete: 'حذف سجل', import: 'استيراد حضور', restore: 'استرجاع سجل', archive_import: 'استيراد الأرشيف' },
   kind: {
+    archive: 'الأرشيف', archive_files: 'ملف أرشيف',
     cars: 'السيارات', owners: 'الشركات', people: 'الأفراد', assets: 'الأصول العقارية',
     users: 'الحسابات', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات',
     record_documents: 'مستندات السيارات والأفراد', attachments: 'المرفقات', attendance: 'الحضور والرواتب',
@@ -44,16 +46,6 @@ const archivedCaseWorkflowLabel = `CASE WHEN c.archived = 1
 
 function label(group, value) {
   return Object.hasOwn(labels[group], value) ? labels[group][value] : value;
-}
-
-function normalize(value) {
-  return normalizeDigits(String(value ?? '').normalize('NFKC'))
-    .toLowerCase()
-    .replace(/[\u0610-\u061a\u0640\u064b-\u065f\u0670]/g, '')
-    .replace(/[أإآٱ]/g, 'ا')
-    .replace(/ى/g, 'ي')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 function documentSource(kind, table, parent, foreignKey, date) {
@@ -163,6 +155,15 @@ const sources = [
     additionalFields: ["yanmu_search_label('utility_service', u.service)", 'u.notes'],
     filters: { service: 'u.service', asset_id: 'u.asset_id' },
   },
+  {
+    section: 'archive', permissions: ['archive:view'], from: 'archive_files af',
+    id: 'af.id', title: "coalesce(nullif(trim(af.name), ''), 'بلا بيان')", subtitle: 'af.code',
+    details: ["'دولاب ' || af.cabinet_no", "'ملف ' || af.file_no", 'af.notes', 'af.extra_notes'],
+    fields: {
+      name: ['af.name'], code: ['af.code', 'af.source_code'], notes: ['af.notes', 'af.extra_notes'],
+      cabinet_no: ['af.cabinet_no'], file_no: ['af.file_no'],
+    },
+  },
   documentSource('assets', 'asset_documents', 'assets', 'asset_id', 'expiry_date'),
   documentSource('owners', 'company_documents', 'owners', 'company_id', 'due_date'),
   documentSource('cars', 'record_documents', 'cars', 'record_id', 'due_date'),
@@ -207,6 +208,7 @@ const canSearchField = (field, permissions) =>
 function select(source, query, permissions, term, field, params, caseAssignee) {
   const { section, kind, from, scope, id, title, subtitle, details, parent, sortDate, fields, additionalFields, filters } = source;
   const conditions = scope ? [scope] : [];
+  if (section === 'trash' && !permissions.has('archive:view')) conditions.push("t.kind <> 'archive_files'");
   if (section === 'cases' && caseAssignee !== undefined) {
     conditions.push('c.assignee_user_id = ?');
     params.push(caseAssignee);
@@ -225,6 +227,15 @@ function select(source, query, permissions, term, field, params, caseAssignee) {
     if (mobile) {
       matches = `(${matches} OR p.mobile = ?)`;
       params.push(mobile);
+    }
+    if (section === 'archive') {
+      const code = archiveCode(term);
+      if (code && (!field || field === 'code')) {
+        matches = '(af.code = ? OR yanmu_search_normalized(af.source_code) IN (?, request.term))';
+        params.push(code, code);
+      } else if (field === 'cabinet_no' || field === 'file_no') {
+        matches = fields[field][0] + ' = request.term';
+      }
     }
     conditions.push(matches);
     const normalizedTitle = `yanmu_search_normalized(${title})`;
@@ -285,7 +296,6 @@ export class Search {
   constructor(db, auditFor) {
     this.db = db;
     this.auditFor = auditFor;
-    db.function('yanmu_search_normalized', { deterministic: true }, normalize);
     db.function('yanmu_search_label', { deterministic: true }, label);
     db.function('yanmu_search_due', { deterministic: true },
       (archived, date, today) => archived ? 'archived' : expiryStatus(date, today).state);
@@ -298,7 +308,7 @@ export class Search {
     if (section !== 'all' && !sections.has(section)) throw new DomainError('قسم البحث غير موجود.', 400);
     if (raw.length > 160) throw new DomainError('الحد الأقصى لعبارة البحث 160 حرفًا.', 400);
     if (!canSearchField(field, permissions)) throw new DomainError('ليست لديك صلاحية البحث بهذا الحقل.', 403);
-    const term = normalize(raw);
+    const term = normalizeSearch(raw);
     let available = sources.filter((source) => (section === 'all' || section === source.section) && canRead(source, permissions));
     if (section !== 'all' && !available.length) throw new DomainError('ليست لديك صلاحية البحث في هذا القسم.', 403);
     if (field) {

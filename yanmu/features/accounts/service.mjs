@@ -9,6 +9,7 @@ export const PERMISSIONS = [
   'cases:view', 'cases:edit',
   'utilities:view', 'utilities:edit',
   'rentals:view', 'rentals:edit',
+  'archive:view', 'archive:edit',
   'sensitive:view', 'users:admin',
 ];
 export const VIEWER_PERMISSIONS = ['cars:view', 'people:view', 'owners:view', 'assets:view'];

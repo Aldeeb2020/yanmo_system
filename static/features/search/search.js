@@ -6,6 +6,7 @@ const documentKinds = [
 ];
 
 const trashKinds = [
+  ['archive_files', 'ملف أرشيف'],
   ['cars', 'سيارة'], ['people', 'فرد'], ['owners', 'شركة'], ['assets', 'أصل عقاري'], ['users', 'حساب'],
   ['asset_documents', 'مستند عقاري'], ['company_documents', 'مستند شركة'], ['record_documents', 'مستند سيارة أو فرد'],
   ['attachments', 'مرفق'], ['attendance_employees', 'ملف حضور موظف'], ['attendance_terms', 'شروط الراتب والدوام'],
@@ -57,6 +58,12 @@ const sections = {
       ['status', 'حالة المعاملة', workflowStatusOptions],
       ['priority', 'الأولوية', [['urgent', 'عاجلة'], ['high', 'عالية'], ['normal', 'عادية'], ['low', 'منخفضة']]],
       ['company_id', 'الشركة', '/api/cases/companies'],
+    ],
+  },
+  archive: {
+    label: 'الأرشيف', icon: 'archive', permissions: ['archive:view'], placeholder: 'بيان الملف أو رقمه مثل \u20662_49\u2069 أو ملاحظة',
+    fields: [
+      ['name', 'البيان'], ['code', 'رقم الأرشيف'], ['cabinet_no', 'رقم الدولاب'], ['file_no', 'رقم الملف'], ['notes', 'الملاحظات'],
     ],
   },
   utilities: {
@@ -124,7 +131,7 @@ const sections = {
   audit: {
     label: 'سجل النشاط', icon: 'history', permissions: ['users:admin'], placeholder: 'اسم منفّذ العملية أو نوع السجل',
     fields: [['actor', 'منفّذ العملية'], ['kind', 'نوع السجل']],
-    filters: [['event_type', 'نوع العملية', [['create', 'إضافة'], ['update', 'تعديل'], ['delete', 'حذف'], ['import', 'استيراد']]]],
+    filters: [['event_type', 'نوع العملية', [['create', 'إضافة'], ['update', 'تعديل'], ['delete', 'حذف'], ['import', 'استيراد حضور'], ['archive_import', 'استيراد الأرشيف'], ['restore', 'استرجاع']]]],
   },
   trash: {
     label: 'سلة المحذوفات', icon: 'trash', permissions: ['users:admin'], placeholder: 'اسم السجل المحذوف أو اسم منفّذ الحذف',

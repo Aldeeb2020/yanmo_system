@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomUUID } from 'node:crypto';
 import { carDocumentCategories, cleanRecord, companyFields, personDocumentCategories, sensitiveRecordFields } from '../features/records/input.mjs';
-import { DomainError, expiry_status, mobileNumber, normalizeDigits, riyadhDay, shiftDay } from '../shared/domain.mjs';
+import { DomainError, expiry_status, mobileNumber, normalizeDigits, normalizeSearch, riyadhDay, shiftDay } from '../shared/domain.mjs';
 import { validation } from '../shared/input.mjs';
 
 export { DomainError, expiry_status, expiryStatus, mobileNumber, riyadhDay } from '../shared/domain.mjs';
@@ -84,6 +84,7 @@ export class Store {
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
     this.db.function('yanmu_search_text', { deterministic: true },
       (value) => typeof value === 'string' ? normalizeDigits(value).toLowerCase() : value);
+    this.db.function('yanmu_search_normalized', { deterministic: true }, normalizeSearch);
   }
 
   close() {

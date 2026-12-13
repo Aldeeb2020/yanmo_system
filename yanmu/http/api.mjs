@@ -1,4 +1,5 @@
 import { DomainError } from '../shared/domain.mjs';
+import { routeArchive } from './routes/archive.mjs';
 import { routeAssets } from './routes/assets.mjs';
 import { routeAttendance } from './routes/attendance.mjs';
 import { routeCases } from './routes/cases.mjs';
@@ -53,6 +54,9 @@ export function createApiHandler(services, { demo, secureCookie, origin }) {
     if (path === '/api/search' && method === 'GET') {
       return json(res, 200, search.list(url.searchParams, permissions, user));
     }
+    if (path === '/api/archive' || path.startsWith('/api/archive/')) {
+      return routeArchive(req, res, url, services.archive, permissions, refreshUser);
+    }
     if (path === '/api/cases' || path.startsWith('/api/cases/')) {
       return routeCases(req, res, path, url, cases, user, permissions, refreshUser);
     }
@@ -70,7 +74,7 @@ export function createApiHandler(services, { demo, secureCookie, origin }) {
     }
     if (path === '/api/trash' && method === 'GET') return json(res, 200, trash.list(permissions));
     const trashRoute = /^\/api\/trash\/([a-fA-F0-9-]{36})\/restore$/.exec(path);
-    if (trashRoute && method === 'POST') return json(res, 200, trash.restore(trashRoute[1], permissions));
+    if (trashRoute && method === 'POST') return json(res, 200, trash.restore(trashRoute[1], permissions, user.login));
     if (method === 'GET' && path.startsWith('/api/reports/')) {
       return routeReport(res, url, services, permissions);
     }

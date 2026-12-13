@@ -1,6 +1,7 @@
 import { configureDatabaseMode } from './db/mode.mjs';
 import { Store } from './db/store.mjs';
 import { Accounts, VIEWER_PERMISSIONS } from './features/accounts/service.mjs';
+import { Archive, archiveAudit } from './features/archive/service.mjs';
 import { Assets } from './features/assets/service.mjs';
 import { Attendance } from './features/attendance/service.mjs';
 import { Cases } from './features/cases/service.mjs';
@@ -31,6 +32,7 @@ export async function createApp({ dbPath, demo = false, host = '127.0.0.1', secu
   const trash = new Trash(store, files);
   store.trash = trash;
   accounts.trash = trash;
+  const archive = new Archive(store);
   const assets = new Assets(store, files);
   const attendance = new Attendance(store);
   const companyDocuments = new CompanyDocuments(store, files);
@@ -88,12 +90,13 @@ export async function createApp({ dbPath, demo = false, host = '127.0.0.1', secu
     const entries = [
       ...store.list_audit(permissions), ...assets.listAudit(permissions), ...companyDocuments.listAudit(permissions),
       ...recordDocuments.listAudit(permissions), ...accounts.listAudit(permissions), ...attendance.listAudit(permissions),
+      ...archiveAudit(store.db, permissions),
     ];
     return entries.sort((left, right) => right.occurred_at.localeCompare(left.occurred_at)).slice(0, 300);
   };
   const search = new Search(store.db, auditFor);
   const services = {
-    store, accounts, trash, assets, attendance, companyDocuments, recordDocuments,
+    store, accounts, archive, trash, assets, attendance, companyDocuments, recordDocuments,
     versions, cases, utilities, rentals, personalBoard, search, settings, dashboardFor, auditFor,
   };
   const server = createHttpServer({ services, demo, host, secureCookie, origin, lanSubnet });

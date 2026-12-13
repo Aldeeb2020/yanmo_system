@@ -167,12 +167,13 @@ function columnNumber(column) {
   return [...column].reduce((number, letter) => number * 26 + letter.charCodeAt(0) - 64, 0) - 1;
 }
 
-function readXlsx(data) {
+export function readXlsx(data, { singleSheet = false } = {}) {
   const getFile = unzip(data);
   const book = getFile('xl/workbook.xml');
   const links = [...elements(getFile('xl/_rels/workbook.xml.rels'), 'Relationship')]
     .map(({ attributes }) => attributes).filter(({ TargetMode }) => TargetMode !== 'External');
   const sheets = [...elements(book, 'sheet')].map(({ attributes }) => attributes);
+  if (singleSheet && sheets.length !== 1) invalid();
   const sheet = sheets.find(({ name }) => name === 'سجل الحضور') ?? sheets.find(({ state }) => !state || state === 'visible');
   const sheetReference = sheet && Object.entries(sheet).find(([key]) => key.endsWith(':id'))?.[1];
   const path = links.find(({ Id, Type }) => Id === sheetReference && Type?.endsWith('/worksheet'))?.Target;

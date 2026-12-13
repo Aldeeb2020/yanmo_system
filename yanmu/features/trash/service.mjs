@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DomainError } from '../../shared/domain.mjs';
 import { documentFilename } from '../../files/storage.mjs';
+import { logArchiveEvent } from '../archive/service.mjs';
 
 const recordKinds = new Set(['cars', 'people', 'owners', 'assets', 'users']);
 const documentParents = {
@@ -8,7 +9,7 @@ const documentParents = {
 };
 const dates = { attendance_terms: 'effective_month', attendance_days: 'date' };
 const tables = new Set([...recordKinds, ...Object.keys(documentParents), ...Object.keys(dates),
-  'attendance_employees', 'attendance_company_settings', 'personal_board_cards']);
+  'attendance_employees', 'attendance_company_settings', 'personal_board_cards', 'archive_files']);
 
 function requireAdmin(permissions) {
   if (!permissions.has('users:admin')) throw new DomainError('سلة المحذوفات متاحة لإدارة النظام.', 403);
@@ -27,7 +28,8 @@ export class Trash {
 
   list(permissions) {
     requireAdmin(permissions);
-    return this.db.prepare('SELECT id, kind, title, actor, deleted_at FROM trash_entries ORDER BY deleted_at DESC, id').all();
+    return this.db.prepare(`SELECT id, kind, title, actor, deleted_at FROM trash_entries
+      WHERE kind <> 'archive_files' OR ? ORDER BY deleted_at DESC, id`).all(Number(permissions.has('archive:view')));
   }
 
   capture(kind, actor, recordId, { parentId, recordKind, date, attachmentOnly = false, versionId, includeSettings = true } = {}) {
@@ -42,7 +44,11 @@ export class Trash {
     let title;
     let versions = [];
     let legacyAttachment;
-    if (recordKinds.has(kind)) {
+    if (kind === 'archive_files') {
+      const file = collect(kind, 'id = ?', recordId);
+      if (!file) return;
+      title = `${file.code} · ${file.name || 'بلا بيان'}`;
+    } else if (recordKinds.has(kind)) {
       const original = collect(kind, 'id = ?', recordId);
       if (!original) return;
       title = original.name;
@@ -150,13 +156,27 @@ export class Trash {
     }, { id: versionId, position, versionNumber, uploadedAt: attachment.uploaded_at ?? null });
   }
 
-  restore(id, permissions) {
+  restore(id, permissions, actor) {
     requireAdmin(permissions);
     try {
       this.store.transaction(() => {
-        const entry = this.db.prepare('SELECT snapshot FROM trash_entries WHERE id = ?').get(id);
+        const entry = this.db.prepare('SELECT kind, snapshot FROM trash_entries WHERE id = ?').get(id);
         if (!entry) throw new DomainError('السجل غير موجود في سلة المحذوفات.', 404);
-        for (const row of JSON.parse(entry.snapshot)) this.insertSnapshot(row);
+        if (entry.kind === 'archive_files' && (!permissions.has('archive:view') || !permissions.has('archive:edit'))) {
+          throw new DomainError('استرجاع الملف يتطلب صلاحية تعديل الأرشيف.', 403);
+        }
+        for (const item of JSON.parse(entry.snapshot)) {
+          if (item.table === 'archive_files') {
+            const { row } = item;
+            if (this.db.prepare('SELECT 1 FROM archive_files WHERE cabinet_no = ? AND file_no = ?').get(row.cabinet_no, row.file_no)) {
+              throw new DomainError(`الرقم ${row.code} مستخدم حاليًا. غيّر رقم الملف النشط قبل الاسترجاع.`, 409);
+            }
+            row.revision++;
+            row.updated_at = new Date().toISOString();
+            logArchiveEvent(this.db, row, 'restore', actor);
+          }
+          this.insertSnapshot(item);
+        }
         const attachment = this.db.prepare('SELECT * FROM trash_attachments WHERE entry_id = ?').get(id);
         if (attachment) this.restoreAttachment(attachment);
         const versions = this.db.prepare('SELECT version_id FROM trash_attachment_versions WHERE entry_id = ? ORDER BY position').all(id);

@@ -42,6 +42,7 @@ test('the homepage and all interface assets load before login', async (t) => {
   assert(!startup.has('/search.js'), 'A missing search module must not prevent the login screen from opening.');
   assert(!startup.has('/cases.js'), 'The transaction tracker loads when its section opens.');
   assert(!startup.has('/utilities.js'), 'The utility tracker loads when its section opens.');
+  assert(!startup.has('/archive.js'), 'The archive only loads when its section opens.');
   assert(!startup.has('/rentals.js'), 'Rent management loads when its section opens.');
   assert(!startup.has('/personal-board.js'), 'The personal board loads when its section opens.');
   assert(!startup.has('/settings.js'), 'System settings load when the administrator opens the section.');
@@ -62,6 +63,7 @@ test('the homepage and all interface assets load before login', async (t) => {
     'search.js': 'text/javascript', 'search.css': 'text/css',
     'cases.js': 'text/javascript', 'cases.css': 'text/css',
     'utilities.js': 'text/javascript', 'utilities.css': 'text/css',
+    'archive.js': 'text/javascript', 'archive-dialogs.js': 'text/javascript', 'archive.css': 'text/css',
     'rentals.js': 'text/javascript', 'rentals.css': 'text/css',
     'personal-board.js': 'text/javascript', 'personal-board.css': 'text/css',
     'settings.js': 'text/javascript', 'settings.css': 'text/css',
