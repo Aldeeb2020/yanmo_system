@@ -63,8 +63,8 @@ export async function inspectFile(context, actions, id) {
     ${timeline(file.history)}
     <div class="record-form-actions">
       <button type="button" class="button secondary" data-print>${icon('file', 17)}طباعة بطاقة</button>
-      ${context.can('archive:edit') ? `<button type="button" class="button secondary archive-danger" data-delete>${icon('trash', 17)}حذف</button>
-        <button type="button" class="button primary" data-change>${icon('pencil', 17)}تعديل الملف</button>` : ''}
+      ${context.can('archive:edit') && context.can('archive:delete') ? `<button type="button" class="button secondary archive-danger" data-delete>${icon('trash', 17)}حذف</button>` : ''}
+      ${context.can('archive:edit') ? `<button type="button" class="button primary" data-change>${icon('pencil', 17)}تعديل الملف</button>` : ''}
       <button type="button" class="button secondary" data-close>إغلاق</button>
     </div></div>`);
   node.querySelector('[data-close]').onclick = () => node.close();

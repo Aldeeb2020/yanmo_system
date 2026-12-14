@@ -13,6 +13,7 @@ export async function routeArchive(req, res, url, archive, permissions, refreshU
     if (collection) return json(res, 200, archive.list(query, permissions));
     if (id) return json(res, 200, archive.detail(id, permissions));
     if (path === '/api/archive/report.xlsx' || path === '/api/archive/report.pdf') {
+      requirePermission(permissions, 'archive:export');
       const rows = archive.list(query, permissions, { report: true });
       if (path.endsWith('.xlsx')) return downloadSpreadsheet(res, archiveWorkbook(rows), 'yanmu-archive.xlsx');
       return sendReport(res, archiveReport(rows, query), query.get('preview') === '1');

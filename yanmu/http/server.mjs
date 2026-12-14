@@ -1,13 +1,15 @@
 import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 import { privateIpv4 } from '../network/lan.mjs';
 import { DomainError } from '../shared/domain.mjs';
 import { createApiHandler } from './api.mjs';
 import { serveStatic } from './static.mjs';
 import { json } from './transport.mjs';
 
-export function createHttpServer({ services, demo, host, secureCookie, origin, lanSubnet }) {
+export function createHttpServer({ services, demo, host, secureCookie, origin, lanSubnet, tls }) {
   const handleApi = createApiHandler(services, { demo, secureCookie, origin });
-  const server = createServer({ requestTimeout: 60_000, headersTimeout: 10_000 }, async (req, res) => {
+  const listen = tls ? createSecureServer : createServer;
+  const server = listen({ ...tls, requestTimeout: 60_000, headersTimeout: 10_000 }, async (req, res) => {
     try {
       const peer = req.socket.remoteAddress?.replace(/^::ffff:/i, '');
       if (lanSubnet && (!peer || !privateIpv4(peer) || !lanSubnet.check(peer))) {
@@ -23,7 +25,10 @@ export function createHttpServer({ services, demo, host, secureCookie, origin, l
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
       if (!path.startsWith('/api/')) return serveStatic(req, res, path);
-      return await handleApi(req, res, url);
+      const writing = req.method !== 'GET' && !path.startsWith('/api/system/') && !['/api/login', '/api/logout'].includes(path);
+      if (writing) services.system.writers++;
+      try { return await handleApi(req, res, url); }
+      finally { if (writing) services.system.writers--; }
     } catch (error) {
       if (res.headersSent || res.destroyed) return;
       if (error instanceof DomainError) {

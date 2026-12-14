@@ -13,13 +13,21 @@ import { Rentals } from './features/rentals/service.mjs';
 import { DocumentVersions } from './features/documents/versions.mjs';
 import { Search } from './features/search/service.mjs';
 import { Settings } from './features/settings/service.mjs';
+import { Operations } from './features/system/service.mjs';
+import { beforeUpgrade } from './features/system/startup.mjs';
 import { Trash } from './features/trash/service.mjs';
 import { Utilities } from './features/utilities/service.mjs';
 import { fileRootFor } from './files/snapshot.mjs';
 import { FileStorage } from './files/storage.mjs';
 import { createHttpServer } from './http/server.mjs';
 
-export async function createApp({ dbPath, demo = false, host = '127.0.0.1', secureCookie = false, origin, lanSubnet } = {}) {
+export async function createApp({ dbPath, demo = false, host = '127.0.0.1', secureCookie = false, origin, lanSubnet,
+  staging = false, mirrorDir, tls } = {}) {
+  if (tls) secureCookie = true;
+  if (staging && (demo || host !== '127.0.0.1' || origin || lanSubnet || mirrorDir)) {
+    throw new Error('شغّل قاعدة الاختبار المعزولة على الجهاز المحلي فقط.');
+  }
+  const upgrade = await beforeUpgrade(dbPath, { demo, staging, mirrorDir });
   const store = new Store(dbPath);
   const accounts = new Accounts(store.db);
   const files = new FileStorage(store, fileRootFor(dbPath));
@@ -95,11 +103,16 @@ export async function createApp({ dbPath, demo = false, host = '127.0.0.1', secu
     return entries.sort((left, right) => right.occurred_at.localeCompare(left.occurred_at)).slice(0, 300);
   };
   const search = new Search(store.db, auditFor);
+  let system;
+  try { system = new Operations(store, { dbPath, demo, staging, mirrorDir, secureCookie, upgrade }); }
+  catch (error) { store.close(); throw error; }
   const services = {
+    system,
     store, accounts, archive, trash, assets, attendance, companyDocuments, recordDocuments,
     versions, cases, utilities, rentals, personalBoard, search, settings, dashboardFor, auditFor,
   };
-  const server = createHttpServer({ services, demo, host, secureCookie, origin, lanSubnet });
-  server.on('close', () => store.close());
+  const server = createHttpServer({ services, demo, host, secureCookie, origin, lanSubnet, tls });
+  server.once('listening', () => system.start());
+  server.on('close', () => system.stop());
   return server;
 }

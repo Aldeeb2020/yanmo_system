@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { backup as sqliteBackup, DatabaseSync } from 'node:sqlite';
 import { installSnapshotFolders, removeSnapshotFolder, stageSnapshotFolders } from '../files/snapshot.mjs';
 
-function validateSnapshot(filename) {
+export function validateSnapshot(filename) {
   const database = new DatabaseSync(filename, { readOnly: true });
   try {
     const check = database.prepare('PRAGMA integrity_check').all();

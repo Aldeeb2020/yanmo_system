@@ -242,6 +242,7 @@ h2, h3, strong { font-weight: 600; }
 .demo-pill { display: inline-flex; align-items: center; gap: .43rem; width: fit-content; padding: .24rem .6rem; border-radius: 6px; margin-inline: .63rem; color: #f3dee4; background: rgb(255 255 255 / 10%); font-size: .78rem; }
 .demo-pill span { width: 6px; height: 6px; border-radius: 50%; background: #e6b5a4; }
 .workarea { min-width: 0; }
+.system-notice:not([hidden]) { display: block; padding: .65rem 1rem; background: #fff0dc; color: #824513; text-align: center; font-weight: 600; font-size: .9rem; }
 .topbar { min-height: 68px; display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .62rem clamp(1rem, 2.5vw, 2rem); background: #fff; border-block-end: 1px solid var(--line); }
 .topbar-start, .topbar-actions, .breadcrumb { display: flex; align-items: center; gap: .65rem; min-width: 0; }
 .breadcrumb { color: var(--muted); flex-wrap: wrap; font-size: .86rem; }

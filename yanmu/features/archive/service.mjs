@@ -168,6 +168,7 @@ export class Archive {
 
   remove(id, revision, actor, permissions) {
     requireEdit(permissions);
+    if (!permissions.has('archive:delete')) throw new DomainError('ليست لديك صلاحية حذف ملفات الأرشيف.', 403);
     return this.store.transaction(() => {
       const file = this.find(id);
       assertCurrent(file, revision);

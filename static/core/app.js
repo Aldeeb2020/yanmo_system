@@ -14,6 +14,9 @@ export { escape, icon };
 const app = document.querySelector('#app');
 let session;
 let demo = false;
+let operationsAvailable = false;
+let staging = false;
+let noticeTimer;
 let routeVersion = 0;
 let shell;
 let attendanceView;
@@ -21,6 +24,8 @@ const compactWorkspace = matchMedia('(max-width: 900px)');
 
 const sectionNames = { dashboard: 'لوحة المتابعة', search: 'بحث', 'personal-board': 'لوحة الملاحظات', cases: 'متابعة المعاملات', utilities: 'الفواتير والعدادات', rentals: 'إدارة الإيجارات', archive: 'الأرشيف', archive_files: 'ملف أرشيف', cars: 'سيارات الشركة', owners: 'سجل الشركات', assets: 'الأصول العقارية', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات', record_documents: 'مستندات السيارات والأفراد', people: 'أفراد الشركة', attendance: 'الحضور والرواتب', settings: 'إعدادات النظام', users: 'الحسابات والصلاحيات', audit: 'سجل النشاط', trash: 'سلة المحذوفات' };
 const sectionIcons = { dashboard: 'grid', search: 'search', 'personal-board': 'stickyNote', cases: 'workflow', utilities: 'meter', rentals: 'key', archive: 'archive', archive_files: 'archive', cars: 'car', owners: 'building', assets: 'property', asset_documents: 'file', company_documents: 'file', record_documents: 'file', people: 'users', attendance: 'clock', settings: 'settings', users: 'shield', audit: 'history', trash: 'trash' };
+sectionNames.system = 'مركز التشغيل';
+sectionIcons.system = 'server';
 const recordKinds = ['owners', 'assets', 'cars', 'people'];
 const docs = { insurance: 'التأمين', inspection: 'الفحص الدوري', registration: 'الاستمارة', national_id: 'الهوية الوطنية', residency: 'الإقامة', assets: 'مستندات العقارات', company_documents: 'وثائق الشركات', car_documents: 'مرفقات السيارات', people_documents: 'مرفقات الأفراد' };
 const docIcons = { insurance: 'shield', inspection: 'check', registration: 'file', national_id: 'shield', residency: 'user', assets: 'property', company_documents: 'file', car_documents: 'car', people_documents: 'user' };
@@ -54,6 +59,8 @@ async function api(path, { method = 'GET', body, file, signal } = {}) {
 }
 
 function can(permission) {
+  if (!operationsAvailable && permission === 'archive:delete') return can('archive:edit');
+  if (!operationsAvailable && permission === 'archive:export') return can('archive:view');
   return Boolean(session?.user.permissions.includes(permission));
 }
 
@@ -62,6 +69,7 @@ function logo() {
 }
 
 function showLogin() {
+  clearInterval(noticeTimer);
   routeVersion += 1;
   shell = null;
   attendanceView = null;
@@ -143,10 +151,10 @@ function showShell() {
         ${can('utilities:view') ? nav('utilities') : ''}
         ${recordKinds.filter(canEnter).map(nav).join('')}
         ${can('owners:view') && can('attendance:view') ? nav('attendance') : ''}
-        ${can('users:admin') ? `<span class="sidebar-label administration">إدارة النظام</span>${nav('settings')}${nav('users')}${nav('audit')}${nav('trash')}` : ''}
+        ${can('users:admin') ? `<span class="sidebar-label administration">إدارة النظام</span>${operationsAvailable ? nav('system') : ''}${nav('settings')}${nav('users')}${nav('audit')}${nav('trash')}` : ''}
       </nav>
       <div class="sidebar-bottom">
-        ${demo ? '<span class="demo-pill"><span></span>بيئة تجريبية</span>' : ''}
+        ${demo || staging ? `<span class="demo-pill"><span></span>${staging ? 'اختبار معزول' : 'بيئة تجريبية'}</span>` : ''}
         <button type="button" class="sidebar-link sign-out">${icon('logout', 20)}<span>تسجيل الخروج</span></button>
       </div>
     </aside>
@@ -163,10 +171,26 @@ function showShell() {
           <div class="header-user"><span class="avatar" aria-hidden="true">${escape(session.user.name[0] || 'ي')}</span><div><strong>${escape(session.user.name)}</strong><span>${can('users:admin') ? 'إدارة النظام' : 'مساحة العمل'}</span></div></div>
         </div>
       </header>
+      ${staging ? '<div class="system-notice">بيئة اختبار معزولة · التغييرات هنا لا تصل إلى بيانات التشغيل</div>' : ''}
+      <a class="system-notice" href="#system" role="status" hidden></a>
       <main id="main-content" class="main-content" tabindex="-1"></main>
     </div>
   </div>`;
   shell = app.querySelector('.workspace');
+  clearInterval(noticeTimer);
+  if (operationsAvailable && can('users:admin')) {
+    const notice = shell.querySelector('a.system-notice');
+    const update = async () => {
+      if (!notice.isConnected || document.hidden) return;
+      try {
+        const { message } = await api('/api/system/notice');
+        notice.textContent = message;
+        notice.hidden = !message;
+      } catch { /* The active route handles connectivity and session errors. */ }
+    };
+    noticeTimer = setInterval(update, 90_000);
+    update();
+  }
   shell.querySelector('.sign-out').addEventListener('click', async () => {
     try {
       await api('/api/logout', { method: 'POST' });
@@ -210,6 +234,15 @@ function reportButton(kind, id, label = 'معاينة وطباعة تقرير PD
 }
 
 const lazySections = {
+  system: async () => {
+    if (!document.querySelector('link[href="/system.css"]')) {
+      const style = document.createElement('link');
+      style.rel = 'stylesheet';
+      style.href = '/system.css';
+      document.head.append(style);
+    }
+    return (await import('/system.js')).renderSystem;
+  },
   'personal-board': async () => (await import('/personal-board.js')).renderPersonalBoard,
   archive: async () => {
     try { return (await import('/archive.js')).renderArchive; }
@@ -290,7 +323,7 @@ async function showRoute() {
         catch { throw new Error('تعذّر تحميل ملفات البحث. تأكّد من إعادة تشغيل خادم ينمو بعد التحديث، ثم حدّث الصفحة.'); }
         if (current === routeVersion) search.renderSearch(context);
       } else if (Object.hasOwn(lazySections, kind)) {
-        const permission = kind === 'settings' ? 'users:admin' : `${kind}:view`;
+        const permission = ['settings', 'system'].includes(kind) ? 'users:admin' : `${kind}:view`;
         if (kind !== 'personal-board' && !can(permission)) {
           root.innerHTML = `<div class="panel">${empty('هذا القسم مقيد', 'حسابك لا يملك صلاحية فتح هذا القسم.', 'shield')}</div>`;
           return;
@@ -653,6 +686,15 @@ const startupTimeout = setTimeout(() => startup.abort(), 15_000);
 try {
   const config = await api('/api/config', { signal: startup.signal });
   demo = config.demo;
+  operationsAvailable = config.system;
+  if (operationsAvailable) {
+    permissions['archive:view'] = 'عرض الأرشيف والبحث في الملفات';
+    permissions['archive:edit'] = 'إضافة ملفات الأرشيف وتعديلها ونقلها';
+    permissions['archive:delete'] = 'حذف ملفات الأرشيف مع صلاحيتَي العرض والتعديل';
+    permissions['archive:export'] = 'تصدير فهرس الأرشيف مع صلاحية العرض';
+    permissions['users:admin'] = 'إدارة الحسابات والصلاحيات ومركز التشغيل والنسخ الاحتياطي';
+  }
+  staging = config.staging;
   session = await api('/api/me', { signal: startup.signal });
   showShell();
   showRoute();

@@ -12,6 +12,7 @@ import { recordRoute, routeOptions, routeRecords } from './routes/records.mjs';
 import { routeRentals } from './routes/rentals.mjs';
 import { routeReport } from './routes/reports.mjs';
 import { routeSettings } from './routes/settings.mjs';
+import { routeSystem } from './routes/system.mjs';
 import { userRoute, routeUsers } from './routes/users.mjs';
 import { routeUtilities } from './routes/utilities.mjs';
 import { createLoginHandler, logout, sessionCookie } from './session.mjs';
@@ -29,7 +30,7 @@ export function createApiHandler(services, { demo, secureCookie, origin }) {
     const path = url.pathname;
     if (path === '/api/health' && method === 'GET') return json(res, 200, { ok: true });
 
-    const expectedOrigin = origin || `http://${req.headers.host}`;
+    const expectedOrigin = origin || `${req.socket.encrypted ? 'https' : 'http'}://${req.headers.host}`;
     if (method !== 'GET' &&
         ((req.headers.origin && req.headers.origin !== expectedOrigin) ||
          req.headers['sec-fetch-site'] === 'cross-site')) {
@@ -37,7 +38,7 @@ export function createApiHandler(services, { demo, secureCookie, origin }) {
     }
     const token = sessionCookie(req);
     if (path === '/api/login' && method === 'POST') return login(req, res, token);
-    if (path === '/api/config' && method === 'GET') return json(res, 200, { demo });
+    if (path === '/api/config' && method === 'GET') return json(res, 200, { demo, system: true, staging: services.system.mode === 'staging' });
     const { user, csrf } = accounts.session(token);
     const permissions = new Set(user.permissions);
     if (method !== 'GET' && req.headers['x-csrf-token'] !== csrf) {
@@ -46,7 +47,17 @@ export function createApiHandler(services, { demo, secureCookie, origin }) {
     if (path === '/api/me' && method === 'GET') return json(res, 200, { user, csrf, demo });
     if (path === '/api/logout' && method === 'POST') return logout(res, accounts, token, secureCookie);
 
-    const refreshUser = () => accounts.session(token).user;
+    const checkMaintenance = () => {
+      if (services.system.maintenance()) throw new DomainError('النظام في وضع الصيانة مؤقتًا. احفظ ما كتبته وأعد المحاولة بعد انتهاء الصيانة.', 503);
+    };
+    if (path === '/api/system' || path.startsWith('/api/system/')) {
+      return routeSystem(req, res, path, services.system, token, permissions, () => accounts.session(token).user);
+    }
+    checkMaintenance();
+    const refreshUser = () => {
+      checkMaintenance();
+      return accounts.session(token).user;
+    };
     if (path === '/api/settings') return routeSettings(req, res, settings, permissions, refreshUser);
     if (path === '/api/dashboard' && method === 'GET') {
       return json(res, 200, dashboardFor(permissions));

@@ -9,7 +9,7 @@ export const PERMISSIONS = [
   'cases:view', 'cases:edit',
   'utilities:view', 'utilities:edit',
   'rentals:view', 'rentals:edit',
-  'archive:view', 'archive:edit',
+  'archive:view', 'archive:edit', 'archive:export', 'archive:delete',
   'sensitive:view', 'users:admin',
 ];
 export const VIEWER_PERMISSIONS = ['cars:view', 'people:view', 'owners:view', 'assets:view'];
@@ -140,7 +140,7 @@ export class Accounts {
     });
   }
 
-  async login(loginValue, password, { demo = false } = {}) {
+  async login(loginValue, password, { demo = false, device, address } = {}) {
     const login = normalizeLogin(loginValue);
     const invalid = new DomainError('اسم المستخدم أو كلمة المرور غير صحيحة.', 401);
     if (login.length > 40 || typeof password !== 'string' || !password.length || password.length > 128 ||
@@ -161,6 +161,8 @@ export class Accounts {
       this.db.prepare('INSERT INTO sessions VALUES (?, ?, ?, ?)').run(
         tokenHash(token), fresh.id, csrf, now() + SESSION_SECONDS,
       );
+      if (device) this.db.prepare('UPDATE session_details SET device=?, address=? WHERE token_hash=?')
+        .run(device, address || null, tokenHash(token));
       return { token, user: userFrom(fresh), csrf };
     });
   }

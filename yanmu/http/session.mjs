@@ -32,12 +32,21 @@ function loginLimiter() {
   };
 }
 
+function deviceName(agent = '') {
+  const browser = /Edg\//.test(agent) ? 'Edge' : /Firefox\//.test(agent) ? 'Firefox'
+    : /Chrome\//.test(agent) ? 'Chrome' : /Safari\//.test(agent) ? 'Safari' : 'متصفح';
+  const platform = agent.match(/Android|iPhone|iPad|Windows|Macintosh|Linux/i)?.[0];
+  return [browser, platform].filter(Boolean).join(' · ');
+}
+
 export function createLoginHandler(accounts, { demo, secureCookie }) {
   const limitLogin = loginLimiter();
   return async (req, res, token) => {
     const body = await requestBody(req);
     const releaseAttempt = limitLogin(req.socket.remoteAddress);
-    const session = await accounts.login(body.login, body.password, { demo });
+    const session = await accounts.login(body.login, body.password, {
+      demo, device: deviceName(req.headers['user-agent']), address: req.socket.remoteAddress,
+    });
     releaseAttempt();
     if (token && /^[a-zA-Z0-9_-]{43}$/.test(token)) accounts.logout(token);
     return json(res, 200, { user: session.user, csrf: session.csrf, demo }, {

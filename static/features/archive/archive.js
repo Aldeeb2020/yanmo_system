@@ -57,7 +57,7 @@ function cabinetButtons(cabinets, selected, total) {
   }).join('');
 }
 
-function fileEntry(row, cards, edit) {
+function fileEntry(row, cards, edit, remove) {
   const name = escape(row.name.trim() || labels.unnamed);
   const location = `دولاب ${row.cabinet_no} · ملف ${row.file_no}`;
   const code = `<div class="archive-position">
@@ -68,8 +68,8 @@ function fileEntry(row, cards, edit) {
   const notes = [row.notes, row.extra_notes].filter((v) => v.trim())
     .map((v) => `<span dir="auto">${escape(v.trim())}</span>`).join('');
   const actions = `<div class="archive-row-actions">
-    ${edit ? `<button type="button" class="icon-button" data-edit="${row.id}" aria-label="تعديل ${row.code}" title="تعديل الملف">${icon('pencil', 17)}</button>
-    <button type="button" class="icon-button archive-danger" data-remove="${row.id}" aria-label="حذف ${row.code}" title="نقل إلى المحذوفات">${icon('trash', 17)}</button>` : ''}
+    ${edit ? `<button type="button" class="icon-button" data-edit="${row.id}" aria-label="تعديل ${row.code}" title="تعديل الملف">${icon('pencil', 17)}</button>` : ''}
+    ${remove ? `<button type="button" class="icon-button archive-danger" data-remove="${row.id}" aria-label="حذف ${row.code}" title="نقل إلى المحذوفات">${icon('trash', 17)}</button>` : ''}
     <button type="button" class="icon-button" data-open="${row.id}" title="عرض التفاصيل" aria-label="تفاصيل ${row.code}">${icon('chevronLeft', 18)}</button>
   </div>`;
   if (cards) return `<article class="archive-card" data-row="${row.id}">
@@ -143,7 +143,7 @@ export async function renderArchive(context, initialId) {
         : empty('الأرشيف فارغ', edit ? 'أضف أول ملف وحدّد رقم الدولاب ومكان الملف فيه.' : 'ستظهر الملفات هنا عند إضافتها.', 'archive');
       return;
     }
-    const entries = data.files.map((row) => fileEntry(row, cards, edit)).join('');
+    const entries = data.files.map((row) => fileEntry(row, cards, edit, edit && can('archive:delete'))).join('');
     results.innerHTML = (cards ? `<div class="archive-cards">${entries}</div>`
       : `<table class="archive-table"><thead><tr><th>رقم الأرشيف</th><th>بيان الملف</th><th>الملاحظات</th><th>الإجراءات</th></tr></thead>
           <tbody>${entries}</tbody></table>`) + pagination(data);
@@ -165,7 +165,7 @@ export async function renderArchive(context, initialId) {
     selection.hidden = !tags.length;
     selection.querySelector('span').textContent = tags.join(' · ');
     params.delete('page');
-    get('.archive-downloads').innerHTML = data.total ? `<a class="button secondary" href="/api/archive/report.xlsx?${escape(params)}" aria-label="تنزيل النتائج بصيغة Excel">${icon('download',16)}Excel</a>
+    get('.archive-downloads').innerHTML = data.total && can('archive:export') ? `<a class="button secondary" href="/api/archive/report.xlsx?${escape(params)}" aria-label="تنزيل النتائج بصيغة Excel">${icon('download',16)}Excel</a>
       ${pdfReportLink(context, '/api/archive/report.pdf?' + params, 'معاينة النتائج وطباعتها', { text: 'PDF' })}` : '';
     drawFiles();
   }

@@ -29,10 +29,11 @@ test('archive migration preserves existing rows and grants only administrators a
     assert.deepEqual(original.migrate(33), [33]);
     assert.deepEqual(before(), owners);
     assert(!accounts.list().some((user) => user.permissions.includes('archive:view')));
-    assert.deepEqual(original.migrate(), [34]);
+    assert.deepEqual(original.migrate(34), [34]);
+    original.migrate();
     const roles = Object.fromEntries(accounts.list().map((u) => [u.login, u.permissions]));
     assert.deepEqual(roles.viewer, ['people:view']);
-    assert.deepEqual(roles.admin.toSorted(), ['archive:edit', 'archive:view', 'people:view', 'users:admin']);
+    assert.deepEqual(roles.admin.toSorted(), ['archive:delete', 'archive:edit', 'archive:export', 'archive:view', 'people:view', 'users:admin']);
     const archive = new Archive(original);
     const permissions = new Set(roles.admin);
     const bytes = workbook(Array.from({ length: 107 }, (_, i) => [`1_${i + 1}`, 'اسم مكرر', '  ملاحظات  ']));
@@ -175,6 +176,11 @@ test('archive permissions apply to direct URLs, exports, search, import, trash a
   await admin.request('users/' + role.id, { method: 'PATCH', body: { permissions: ['archive:view', 'archive:edit'] } });
   await other.login(login, password);
   await upload(other, workbook([['1_1', 'تجريبي']]), null, 403);
+  await other.request('archive/report.xlsx', { status: 403 });
+  await other.request('archive/report.pdf', { status: 403 });
+  await other.request('archive/' + file.id + '?revision=1', { method: 'DELETE', status: 403 });
+  await admin.request('users/' + role.id, { method: 'PATCH', body: { permissions: ['archive:view', 'archive:edit', 'archive:delete', 'archive:export'] } });
+  assert.equal((await other.fetch('archive/report.xlsx')).status, 200);
   await other.request('archive/' + file.id + '?revision=1', { method: 'DELETE' });
   const entry = (await admin.request('trash')).find((row) => row.kind === 'archive_files');
   await admin.request('users/' + role.id, { method: 'PATCH', body: { permissions: ['users:admin'] } });
