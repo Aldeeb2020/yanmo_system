@@ -32,7 +32,7 @@ function loginLimiter() {
   };
 }
 
-function deviceName(agent = '') {
+export function deviceName(agent = '') {
   const browser = /Edg\//.test(agent) ? 'Edge' : /Firefox\//.test(agent) ? 'Firefox'
     : /Chrome\//.test(agent) ? 'Chrome' : /Safari\//.test(agent) ? 'Safari' : 'متصفح';
   const platform = agent.match(/Android|iPhone|iPad|Windows|Macintosh|Linux/i)?.[0];
@@ -44,7 +44,8 @@ export function createLoginHandler(accounts, { demo, secureCookie }) {
   return async (req, res, token) => {
     const body = await requestBody(req);
     const releaseAttempt = limitLogin(req.socket.remoteAddress);
-    const session = await accounts.login(body.login, body.password, {
+    accounts.auditLog?.loginAttempt(body?.login);
+    const session = await accounts.login(body?.login, body?.password, {
       demo, device: deviceName(req.headers['user-agent']), address: req.socket.remoteAddress,
     });
     releaseAttempt();
@@ -55,7 +56,10 @@ export function createLoginHandler(accounts, { demo, secureCookie }) {
   };
 }
 
-export function logout(res, accounts, token, secureCookie) {
-  accounts.logout(token);
+export function logout(res, accounts, token, secureCookie, user) {
+  accounts.transaction(() => {
+    accounts.logout(token);
+    accounts.auditLog?.session(user, 'logout');
+  });
   return json(res, 200, { ok: true }, { 'Set-Cookie': cookieHeader('', secureCookie, 0) });
 }

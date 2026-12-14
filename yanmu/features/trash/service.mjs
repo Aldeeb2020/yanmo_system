@@ -160,12 +160,13 @@ export class Trash {
     requireAdmin(permissions);
     try {
       this.store.transaction(() => {
-        const entry = this.db.prepare('SELECT kind, snapshot FROM trash_entries WHERE id = ?').get(id);
+        const entry = this.db.prepare('SELECT kind, title, snapshot FROM trash_entries WHERE id = ?').get(id);
         if (!entry) throw new DomainError('السجل غير موجود في سلة المحذوفات.', 404);
         if (entry.kind === 'archive_files' && (!permissions.has('archive:view') || !permissions.has('archive:edit'))) {
           throw new DomainError('استرجاع الملف يتطلب صلاحية تعديل الأرشيف.', 403);
         }
-        for (const item of JSON.parse(entry.snapshot)) {
+        const snapshot = JSON.parse(entry.snapshot);
+        for (const item of snapshot) {
           if (item.table === 'archive_files') {
             const { row } = item;
             if (this.db.prepare('SELECT 1 FROM archive_files WHERE cabinet_no = ? AND file_no = ?').get(row.cabinet_no, row.file_no)) {
@@ -179,11 +180,12 @@ export class Trash {
         }
         const attachment = this.db.prepare('SELECT * FROM trash_attachments WHERE entry_id = ?').get(id);
         if (attachment) this.restoreAttachment(attachment);
-        const versions = this.db.prepare('SELECT version_id FROM trash_attachment_versions WHERE entry_id = ? ORDER BY position').all(id);
+        const versions = this.db.prepare('SELECT version_id, kind, document_id FROM trash_attachment_versions WHERE entry_id = ? ORDER BY position').all(id);
         const getVersion = this.db.prepare('SELECT * FROM trash_attachment_versions WHERE entry_id = ? AND version_id = ?');
         for (const { version_id: versionId } of versions) {
           this.restoreAttachment(getVersion.get(id, versionId));
         }
+        this.store.auditLog?.restore(entry, snapshot, attachment ?? versions[0], actor);
         this.db.prepare('DELETE FROM trash_entries WHERE id = ?').run(id);
       });
     } catch (error) {

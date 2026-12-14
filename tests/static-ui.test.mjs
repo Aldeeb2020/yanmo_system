@@ -46,6 +46,7 @@ test('the homepage and all interface assets load before login', async (t) => {
   assert(!startup.has('/rentals.js'), 'Rent management loads when its section opens.');
   assert(!startup.has('/personal-board.js'), 'The personal board loads when its section opens.');
   assert(!startup.has('/settings.js'), 'System settings load when the administrator opens the section.');
+  assert(!startup.has('/audit.js'), 'The audit log loads only when opened.');
   assert(!startup.has('/system.js'), 'Operations load on demand for administrators.');
 
   const config = await fetch(origin + '/api/config');
@@ -68,6 +69,7 @@ test('the homepage and all interface assets load before login', async (t) => {
     'rentals.js': 'text/javascript', 'rentals.css': 'text/css',
     'personal-board.js': 'text/javascript', 'personal-board.css': 'text/css',
     'settings.js': 'text/javascript', 'settings.css': 'text/css',
+    'audit.js': 'text/javascript', 'audit.css': 'text/css',
     'system.js': 'text/javascript', 'system-actions.js': 'text/javascript', 'system.css': 'text/css',
     'calendar-fields.css': 'text/css',
     'document-print.js': 'text/javascript', 'pdf-preview.js': 'text/javascript',

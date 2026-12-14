@@ -41,9 +41,12 @@ export function downloadSpreadsheet(res, file, fallback = 'yanmu-attendance.xlsx
 
 export async function sendReport(res, model, preview = false) {
   const { buildReport } = await import('../reports/pdf.mjs');
-  const pdf = await buildReport(model);
+  return sendPdf(res, model.filename, await buildReport(model), preview);
+}
+
+export function sendPdf(res, filename, pdf, preview = false) {
   res.writeHead(200, headers('application/pdf', {
-    'Content-Disposition': disposition(model.filename, 'yanmu-report.pdf', preview ? 'inline' : 'attachment'),
+    'Content-Disposition': disposition(filename, 'yanmu-report.pdf', preview ? 'inline' : 'attachment'),
     'Content-Length': pdf.length,
     'Cross-Origin-Resource-Policy': 'same-origin',
   }));

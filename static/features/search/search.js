@@ -129,9 +129,9 @@ const sections = {
     filters: [['active', 'حالة الحساب', [['1', 'مفعّل'], ['0', 'موقوف']]]],
   },
   audit: {
-    label: 'سجل النشاط', icon: 'history', permissions: ['users:admin'], placeholder: 'اسم منفّذ العملية أو نوع السجل',
+    label: 'سجل العمليات', icon: 'history', permissions: ['users:admin'], placeholder: 'اسم منفّذ العملية أو نوع السجل',
     fields: [['actor', 'منفّذ العملية'], ['kind', 'نوع السجل']],
-    filters: [['event_type', 'نوع العملية', [['create', 'إضافة'], ['update', 'تعديل'], ['delete', 'حذف'], ['import', 'استيراد حضور'], ['archive_import', 'استيراد الأرشيف'], ['restore', 'استرجاع']]]],
+    filters: [['event_type', 'نوع العملية', [['create', 'إضافة'], ['update', 'تعديل'], ['delete', 'حذف'], ['import', 'استيراد حضور'], ['archive_import', 'استيراد الأرشيف'], ['restore', 'استرجاع'], ['login', 'تسجيل دخول'], ['logout', 'تسجيل خروج'], ['rejected', 'رفض طلب'], ['export_pdf', 'تصدير PDF'], ['export_xlsx', 'تصدير Excel'], ['backup', 'نسخ احتياطي']]]],
   },
   trash: {
     label: 'سلة المحذوفات', icon: 'trash', permissions: ['users:admin'], placeholder: 'اسم السجل المحذوف أو اسم منفّذ الحذف',

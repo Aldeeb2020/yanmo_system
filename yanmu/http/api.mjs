@@ -2,6 +2,7 @@ import { DomainError } from '../shared/domain.mjs';
 import { routeArchive } from './routes/archive.mjs';
 import { routeAssets } from './routes/assets.mjs';
 import { routeAttendance } from './routes/attendance.mjs';
+import { routeAudit } from './routes/audit.mjs';
 import { routeCases } from './routes/cases.mjs';
 import {
   companyDocumentRoute, recordDocumentRoute, versionRoute,
@@ -15,7 +16,7 @@ import { routeSettings } from './routes/settings.mjs';
 import { routeSystem } from './routes/system.mjs';
 import { userRoute, routeUsers } from './routes/users.mjs';
 import { routeUtilities } from './routes/utilities.mjs';
-import { createLoginHandler, logout, sessionCookie } from './session.mjs';
+import { createLoginHandler, deviceName, logout, sessionCookie } from './session.mjs';
 import { json } from './transport.mjs';
 
 export function createApiHandler(services, { demo, secureCookie, origin }) {
@@ -25,7 +26,7 @@ export function createApiHandler(services, { demo, secureCookie, origin }) {
   } = services;
   const login = createLoginHandler(accounts, { demo, secureCookie });
 
-  return (req, res, url) => {
+  function handle(req, res, url) {
     const { method } = req;
     const path = url.pathname;
     if (path === '/api/health' && method === 'GET') return json(res, 200, { ok: true });
@@ -38,14 +39,17 @@ export function createApiHandler(services, { demo, secureCookie, origin }) {
     }
     const token = sessionCookie(req);
     if (path === '/api/login' && method === 'POST') return login(req, res, token);
-    if (path === '/api/config' && method === 'GET') return json(res, 200, { demo, system: true, staging: services.system.mode === 'staging' });
+    if (path === '/api/config' && method === 'GET') return json(res, 200, { demo, system: true, audit: true, staging: services.system.mode === 'staging' });
     const { user, csrf } = accounts.session(token);
+    services.audit.context().user = user;
     const permissions = new Set(user.permissions);
     if (method !== 'GET' && req.headers['x-csrf-token'] !== csrf) {
       throw new DomainError('تعذّر التحقق من الطلب. حدّث الصفحة وحاول مرة أخرى.', 403);
     }
     if (path === '/api/me' && method === 'GET') return json(res, 200, { user, csrf, demo });
-    if (path === '/api/logout' && method === 'POST') return logout(res, accounts, token, secureCookie);
+    if (path === '/api/logout' && method === 'POST') {
+      return logout(res, accounts, token, secureCookie, user);
+    }
 
     const checkMaintenance = () => {
       if (services.system.maintenance()) throw new DomainError('النظام في وضع الصيانة مؤقتًا. احفظ ما كتبته وأعد المحاولة بعد انتهاء الصيانة.', 503);
@@ -83,6 +87,7 @@ export function createApiHandler(services, { demo, secureCookie, origin }) {
     if (path === '/api/audit' && method === 'GET') {
       return json(res, 200, auditFor(permissions));
     }
+    if (path.startsWith('/api/audit/')) return routeAudit(req, res, url, store.db, permissions, refreshUser);
     if (path === '/api/trash' && method === 'GET') return json(res, 200, trash.list(permissions));
     const trashRoute = /^\/api\/trash\/([a-fA-F0-9-]{36})\/restore$/.exec(path);
     if (trashRoute && method === 'POST') return json(res, 200, trash.restore(trashRoute[1], permissions, user.login));
@@ -111,5 +116,7 @@ export function createApiHandler(services, { demo, secureCookie, origin }) {
     const record = recordRoute.exec(path);
     if (record) return routeRecords(req, res, url, record, store, user, permissions, refreshUser);
     throw new DomainError('المسار غير موجود.', 404);
-  };
+  }
+  return (req, res, url) => services.audit.request(req, url, deviceName(req.headers['user-agent']),
+    () => handle(req, res, url));
 }

@@ -163,7 +163,9 @@ export class Accounts {
       );
       if (device) this.db.prepare('UPDATE session_details SET device=?, address=? WHERE token_hash=?')
         .run(device, address || null, tokenHash(token));
-      return { token, user: userFrom(fresh), csrf };
+        const user = userFrom(fresh);
+        this.auditLog?.session(user, 'login');
+        return { token, user, csrf };
     });
   }
 

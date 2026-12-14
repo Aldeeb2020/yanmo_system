@@ -4,6 +4,8 @@ import { Accounts, VIEWER_PERMISSIONS } from './features/accounts/service.mjs';
 import { Archive, archiveAudit } from './features/archive/service.mjs';
 import { Assets } from './features/assets/service.mjs';
 import { Attendance } from './features/attendance/service.mjs';
+import { Audit } from './features/audit/service.mjs';
+import { visibleLegacy } from './features/audit/catalog.mjs';
 import { Cases } from './features/cases/service.mjs';
 import { CaseFiles } from './features/cases/files.mjs';
 import { CompanyDocuments } from './features/documents/company.mjs';
@@ -100,14 +102,19 @@ export async function createApp({ dbPath, demo = false, host = '127.0.0.1', secu
       ...recordDocuments.listAudit(permissions), ...accounts.listAudit(permissions), ...attendance.listAudit(permissions),
       ...archiveAudit(store.db, permissions),
     ];
-    return entries.sort((left, right) => right.occurred_at.localeCompare(left.occurred_at)).slice(0, 300);
+    return entries.filter((entry) => visibleLegacy(entry, permissions))
+      .sort((left, right) => right.occurred_at.localeCompare(left.occurred_at)).slice(0, 300);
   };
-  const search = new Search(store.db, auditFor);
+  const search = new Search(store.db);
   let system;
-  try { system = new Operations(store, { dbPath, demo, staging, mirrorDir, secureCookie, upgrade }); }
+  try {
+    store.auditLog = new Audit(store);
+    accounts.auditLog = store.auditLog;
+    system = new Operations(store, { dbPath, demo, staging, mirrorDir, secureCookie, upgrade });
+  }
   catch (error) { store.close(); throw error; }
   const services = {
-    system,
+    system, audit: store.auditLog,
     store, accounts, archive, trash, assets, attendance, companyDocuments, recordDocuments,
     versions, cases, utilities, rentals, personalBoard, search, settings, dashboardFor, auditFor,
   };

@@ -44,13 +44,15 @@ export class Settings {
   updateFollowUp(payload, actor) {
     const patch = sourcePatch(payload);
     return this.store.transaction(() => {
+      const previous = this.followUp().sources;
       const followUp = {
-        sources: { ...this.followUp().sources, ...patch },
+        sources: { ...previous, ...patch },
         updated_at: new Date().toISOString(),
         updated_by: actor.name || actor.login,
       };
       this.db.prepare(`INSERT INTO app_metadata (key, value) VALUES (?, ?)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(metadataKey, JSON.stringify(followUp));
+      this.store.auditLog?.settings(previous, followUp.sources, actor.login);
       return followUp;
     });
   }

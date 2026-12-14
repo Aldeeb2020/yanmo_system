@@ -364,6 +364,7 @@ export class Rentals {
         const result = this.db.prepare('UPDATE rental_imported_periods SET inferred_due = 0 WHERE period_id = ? AND inferred_due = 1').run(prior.id);
         if (result.changes && !saved.changed.length) {
           this.db.prepare('UPDATE rental_periods SET updated_at = ?, updated_by = ? WHERE id = ?').run(saved.now, actor, prior.id);
+          this.store.auditLog?.write({ section: 'rentals', actor, recordId: prior.id, action: 'confirm_due', title: 'فترة إيجار · ' + record.starts_on });
         }
       }
       return { ...this.contract(unitId, contractId, permissions), changed_id: saved.id };

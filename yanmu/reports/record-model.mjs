@@ -1,4 +1,5 @@
 import { archiveAudit } from '../features/archive/service.mjs';
+import { visibleLegacy } from '../features/audit/catalog.mjs';
 import { documentCategoryLabels } from '../features/documents/categories.mjs';
 import { DomainError } from '../shared/domain.mjs';
 import { documentFilename } from '../files/storage.mjs';
@@ -6,7 +7,7 @@ import { reportDay, reportTimestamp } from './dates.mjs';
 
 const labels = {
   cars: 'السيارات', owners: 'الشركات', people: 'الأفراد', assets: 'الأصول العقارية',
-  audit: 'سجل النشاط', users: 'الحسابات والصلاحيات', dashboard: 'لوحة المتابعة',
+  audit: 'سجل العمليات', users: 'الحسابات والصلاحيات', dashboard: 'لوحة المتابعة',
   asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات',
   record_documents: 'مستندات السيارات والأفراد', company_docs: 'وثائق الشركات',
   record_docs: 'مستندات السيارات والأفراد', sensitive: 'الهوية والبيانات البنكية',
@@ -166,6 +167,7 @@ function auditEntries({ store, assets, accounts, recordDocuments, attendance, pe
   const options = { unlimited: true };
   return [...business, ...companies, ...assets.listAudit(permissions, options), ...recordDocuments.listAudit(permissions, options),
     ...accounts.listAudit(permissions, options), ...attendance.listAudit(permissions, options), ...archiveAudit(db, permissions, options)]
+    .filter((entry) => visibleLegacy(entry, permissions) && (entry.kind !== 'archive' || permissions.has('archive:export')))
     .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.id - a.id);
 }
 

@@ -72,8 +72,8 @@ export class DocumentVersions {
           throw new DomainError('معرّف الرفع مستخدم لنسخة في سلة المحذوفات.', 409);
         }
       }
-      this.audit(kind, recordId, documentId, actor, ['file']);
       this.files.attach(kind, recordId, documentId, attachment, { id, versionNumber });
+      this.audit(kind, recordId, documentId, actor, ['file']);
     });
     this.files.flushDeletions();
   }

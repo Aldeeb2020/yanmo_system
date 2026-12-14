@@ -171,7 +171,7 @@ function security(s) {
       row('وجهة النسخ الإضافية', s.mirror ? 'مضبوطة' : 'غير مضبوطة'))}
     </div>${s.secure ? '' : note('الاتصال الحالي غير مشفّر. يتيح الخادم تفعيل HTTPS بشهادة موثوقة ومفتاحها، أو عبر وكيل عكسي.', 'warn')}
     ${panel('مراجعة التغييرات', `<p class="ops-muted">راجع عمليات الموظفين على السجلات واستعد المحذوفات المتاحة حسب صلاحياتك.</p>
-      <div class="ops-actions"><a href="#audit" class="button secondary">${icon('history', 17)}سجل النشاط</a><a href="#trash" class="button secondary">${icon('trash', 17)}سلة المحذوفات</a>${link('log', 'سجل التشغيل')}</div>`)}`;
+      <div class="ops-actions"><a href="#audit" class="button secondary">${icon('history', 17)}سجل العمليات</a><a href="#trash" class="button secondary">${icon('trash', 17)}سلة المحذوفات</a>${link('log', 'سجل التشغيل')}</div>`)}`;
 }
 
 function log(s, ui) {

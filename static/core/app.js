@@ -15,6 +15,7 @@ const app = document.querySelector('#app');
 let session;
 let demo = false;
 let operationsAvailable = false;
+let auditAvailable = false;
 let staging = false;
 let noticeTimer;
 let routeVersion = 0;
@@ -22,7 +23,7 @@ let shell;
 let attendanceView;
 const compactWorkspace = matchMedia('(max-width: 900px)');
 
-const sectionNames = { dashboard: 'لوحة المتابعة', search: 'بحث', 'personal-board': 'لوحة الملاحظات', cases: 'متابعة المعاملات', utilities: 'الفواتير والعدادات', rentals: 'إدارة الإيجارات', archive: 'الأرشيف', archive_files: 'ملف أرشيف', cars: 'سيارات الشركة', owners: 'سجل الشركات', assets: 'الأصول العقارية', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات', record_documents: 'مستندات السيارات والأفراد', people: 'أفراد الشركة', attendance: 'الحضور والرواتب', settings: 'إعدادات النظام', users: 'الحسابات والصلاحيات', audit: 'سجل النشاط', trash: 'سلة المحذوفات' };
+const sectionNames = { dashboard: 'لوحة المتابعة', search: 'بحث', 'personal-board': 'لوحة الملاحظات', cases: 'متابعة المعاملات', utilities: 'الفواتير والعدادات', rentals: 'إدارة الإيجارات', archive: 'الأرشيف', archive_files: 'ملف أرشيف', cars: 'سيارات الشركة', owners: 'سجل الشركات', assets: 'الأصول العقارية', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات', record_documents: 'مستندات السيارات والأفراد', people: 'أفراد الشركة', attendance: 'الحضور والرواتب', settings: 'إعدادات النظام', users: 'الحسابات والصلاحيات', audit: 'سجل العمليات', trash: 'سلة المحذوفات' };
 const sectionIcons = { dashboard: 'grid', search: 'search', 'personal-board': 'stickyNote', cases: 'workflow', utilities: 'meter', rentals: 'key', archive: 'archive', archive_files: 'archive', cars: 'car', owners: 'building', assets: 'property', asset_documents: 'file', company_documents: 'file', record_documents: 'file', people: 'users', attendance: 'clock', settings: 'settings', users: 'shield', audit: 'history', trash: 'trash' };
 sectionNames.system = 'مركز التشغيل';
 sectionIcons.system = 'server';
@@ -594,13 +595,25 @@ const auditFields = {
 };
 
 async function renderAudit(root, searchId) {
+  if (auditAvailable) {
+    if (!document.querySelector('link[href="/audit.css"]')) {
+      const style = document.createElement('link');
+      style.rel = 'stylesheet';
+      style.href = '/audit.css';
+      document.head.append(style);
+    }
+    const audit = await import('/audit.js');
+    if (root.isConnected) await audit.renderAudit({ root, api }, searchId);
+    return;
+  }
+  // A running 1.5 server can serve the new app.js before its first restart.
   const entries = await api('/api/audit');
   if (!root.isConnected) return;
   const actions = { create: 'إضافة سجل', update: 'تعديل سجل', delete: 'حذف سجل', import: 'استيراد حضور', restore: 'استرجاع سجل', archive_import: 'استيراد الأرشيف' };
   const auditDate = new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh',
   });
-  root.innerHTML = `${featureHeading('سجل النشاط', 'تابع تعديلات السجلات وتوقيتها بحسب توقيت الرياض', reportButton('audit'), ['pencil', 'history', 'clock'])}
+  root.innerHTML = `${featureHeading('سجل العمليات', 'تابع تعديلات السجلات وتوقيتها بحسب توقيت الرياض', reportButton('audit'), ['pencil', 'history', 'clock'])}
     <section class="panel admin-panel"><div class="panel-header"><div><h2>آخر العمليات</h2><p>${number.format(entries.length)} عملية</p></div></div>
     <div class="admin-rows">${entries.map((entry) => {
       const timestamp = new Date(entry.occurred_at);
@@ -687,6 +700,7 @@ try {
   const config = await api('/api/config', { signal: startup.signal });
   demo = config.demo;
   operationsAvailable = config.system;
+  auditAvailable = config.audit;
   if (operationsAvailable) {
     permissions['archive:view'] = 'عرض الأرشيف والبحث في الملفات';
     permissions['archive:edit'] = 'إضافة ملفات الأرشيف وتعديلها ونقلها';

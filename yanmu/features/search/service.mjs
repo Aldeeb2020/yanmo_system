@@ -1,5 +1,6 @@
 import { assetOwnerNameSql, assetOwnershipSource } from '../assets/service.mjs';
 import { archiveCode } from '../archive/register.mjs';
+import { actions as auditActions, sections as auditSections, visibleSection } from '../audit/catalog.mjs';
 import { CASE_STATUSES } from '../cases/statuses.mjs';
 import { deadlineStatus } from '../documents/input.mjs';
 import { documentCategoryLabels } from '../documents/categories.mjs';
@@ -13,6 +14,7 @@ const documentPermissions = {
   people: ['people:view', 'record_docs:view', 'sensitive:view'],
 };
 const labels = {
+  audit_action: auditActions, audit_section: auditSections,
   category: documentCategoryLabels,
   type: { saudi: 'سعودي', expat: 'غير سعودي', land: 'أرض', building: 'مبنى', unit: 'وحدة' },
   state: { active: 'نشط', sold: 'مباع', archived: 'مؤرشف' },
@@ -205,6 +207,20 @@ const canRead = (source, permissions) => source.permissions.every((permission) =
 const canSearchField = (field, permissions) =>
   !Object.hasOwn(sensitiveFields, field) || permissions.has(sensitiveFields[field]);
 
+function ledgerSource(permissions, params) {
+  const allowed = Object.keys(auditSections).filter((key) => visibleSection(key, permissions));
+  params.push(...allowed);
+  return {
+    section: 'audit', from: 'audit_ledger e', scope: `e.section IN (${allowed.map(() => '?').join(',')})`,
+    id: 'CAST(e.id AS TEXT)', title: "yanmu_search_label('audit_action', e.action)",
+    subtitle: "concat_ws(' · ', yanmu_search_label('audit_section', e.section), e.title)",
+    details: ['e.actor', 'e.detail'], sortDate: "strftime('%Y-%m-%dT%H:%M:%fZ', e.occurred_at/1000.0, 'unixepoch')",
+    fields: { actor: ['e.actor', 'e.actor_name'], kind: ['e.section', "yanmu_search_label('audit_section', e.section)"] },
+    additionalFields: ['e.title', 'e.detail', 'e.action', "yanmu_search_label('audit_action', e.action)"],
+    filters: { event_type: 'e.action' },
+  };
+}
+
 function select(source, query, permissions, term, field, params, caseAssignee) {
   const { section, kind, from, scope, id, title, subtitle, details, parent, sortDate, fields, additionalFields, filters } = source;
   const conditions = scope ? [scope] : [];
@@ -332,7 +348,10 @@ export class Search {
     const actorId = typeof actor?.id === 'string' && actor.id ? actor.id : null;
     const caseAssignee = actorId && permissions.has('users:admin') ? undefined : actorId;
     const branches = available.map((source) => {
-      if (source.section === 'audit') params.push(JSON.stringify(this.auditFor(permissions)));
+      if (source.section === 'audit') {
+        if (this.auditFor) params.push(JSON.stringify(this.auditFor(permissions)));
+        else source = ledgerSource(permissions, params);
+      }
       return select(source, query, permissions, term, field, params, caseAssignee);
     });
     const order = 'score, section_order, sort_date DESC, title COLLATE NOCASE, kind, parent_id, id';

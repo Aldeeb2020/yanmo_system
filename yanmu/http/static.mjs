@@ -18,6 +18,8 @@ const staticFiles = new Map([
   ['/calendar-fields.js', ['core/calendar-fields.js', javascript]],
   ['/calendar-fields.css', ['core/calendar-fields.css', css]],
   ['/attachment-limits.js', ['../yanmu/shared/attachment-limits.mjs', javascript]],
+  ['/audit.js', ['features/audit/audit.js', javascript]],
+  ['/audit.css', ['features/audit/audit.css', css]],
   ['/archive.js', ['features/archive/archive.js', javascript]],
   ['/archive-dialogs.js', ['features/archive/dialogs.js', javascript]],
   ['/archive.css', ['features/archive/archive.css', css]],
