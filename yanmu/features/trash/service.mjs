@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DomainError } from '../../shared/domain.mjs';
 import { documentFilename } from '../../files/storage.mjs';
+import { touchArchive } from '../archive/documents.mjs';
 import { logArchiveEvent } from '../archive/service.mjs';
 
 const recordKinds = new Set(['cars', 'people', 'owners', 'assets', 'users']);
@@ -9,7 +10,7 @@ const documentParents = {
 };
 const dates = { attendance_terms: 'effective_month', attendance_days: 'date' };
 const tables = new Set([...recordKinds, ...Object.keys(documentParents), ...Object.keys(dates),
-  'attendance_employees', 'attendance_company_settings', 'personal_board_cards', 'archive_files']);
+  'attendance_employees', 'attendance_company_settings', 'personal_board_cards', 'archive_files', 'archive_documents']);
 
 function requireAdmin(permissions) {
   if (!permissions.has('users:admin')) throw new DomainError('سلة المحذوفات متاحة لإدارة النظام.', 403);
@@ -29,7 +30,7 @@ export class Trash {
   list(permissions) {
     requireAdmin(permissions);
     return this.db.prepare(`SELECT id, kind, title, actor, deleted_at FROM trash_entries
-      WHERE kind <> 'archive_files' OR ? ORDER BY deleted_at DESC, id`).all(Number(permissions.has('archive:view')));
+      WHERE kind NOT IN ('archive_files','archive_documents') OR ? ORDER BY deleted_at DESC, id`).all(Number(permissions.has('archive:view')));
   }
 
   capture(kind, actor, recordId, { parentId, recordKind, date, attachmentOnly = false, versionId, includeSettings = true } = {}) {
@@ -48,6 +49,11 @@ export class Trash {
       const file = collect(kind, 'id = ?', recordId);
       if (!file) return;
       title = `${file.code} · ${file.name || 'بلا بيان'}`;
+    } else if (kind === 'archive_documents') {
+      const doc = this.db.prepare(`SELECT d.name, f.code FROM archive_documents d
+        JOIN archive_files f ON f.id=d.archive_id WHERE d.id=? AND f.id=?`).get(recordId, parentId);
+      if (!doc) throw new DomainError('المستند غير موجود.', 404);
+      title = `${doc.code} · ${doc.name}`;
     } else if (recordKinds.has(kind)) {
       const original = collect(kind, 'id = ?', recordId);
       if (!original) return;
@@ -91,6 +97,11 @@ export class Trash {
     const id = randomUUID();
     this.db.prepare('INSERT INTO trash_entries (id, kind, title, actor, deleted_at, snapshot) VALUES (?, ?, ?, ?, ?, ?)')
       .run(id, attachmentOnly ? 'attachments' : kind, title, actor, new Date().toISOString(), JSON.stringify(snapshot));
+    if (kind === 'archive_files' || kind === 'archive_documents') {
+      const parent = kind === 'archive_files' ? recordId : parentId;
+      this.db.prepare(`UPDATE archive_documents SET archive_id=NULL, trash_id=?, revision=revision+1
+        WHERE archive_id=? AND (? IS NULL OR id=?)`).run(id, parent, kind === 'archive_files' ? null : recordId, recordId);
+    }
     if (versions.length) {
       const archive = this.db.prepare(`INSERT INTO trash_attachment_versions
         (entry_id, version_id, kind, record_id, document_id, position, uploaded_at, filename, mime_type, data, exclusive_restore, original_filename, version_number)
@@ -162,7 +173,8 @@ export class Trash {
       this.store.transaction(() => {
         const entry = this.db.prepare('SELECT kind, title, snapshot FROM trash_entries WHERE id = ?').get(id);
         if (!entry) throw new DomainError('السجل غير موجود في سلة المحذوفات.', 404);
-        if (entry.kind === 'archive_files' && (!permissions.has('archive:view') || !permissions.has('archive:edit'))) {
+        const archive = ['archive_files', 'archive_documents'].includes(entry.kind);
+        if (archive && (!permissions.has('archive:view') || !permissions.has('archive:edit'))) {
           throw new DomainError('استرجاع الملف يتطلب صلاحية تعديل الأرشيف.', 403);
         }
         const snapshot = JSON.parse(entry.snapshot);
@@ -177,6 +189,22 @@ export class Trash {
             logArchiveEvent(this.db, row, 'restore', actor);
           }
           this.insertSnapshot(item);
+        }
+        if (archive) {
+          const doc = this.db.prepare('SELECT origin_id FROM archive_documents WHERE trash_id=? LIMIT 1').get(id);
+          if (entry.kind === 'archive_documents') {
+            if (!doc || !this.db.prepare('SELECT 1 FROM archive_files WHERE id=?').get(doc.origin_id)) throw conflict();
+            const duplicate = this.db.prepare(`SELECT 1 FROM archive_documents old
+              JOIN archive_document_versions v ON v.document_id=old.id
+              JOIN archive_document_versions other ON other.sha256=v.sha256
+              JOIN archive_documents active ON active.id=other.document_id AND active.archive_id=old.origin_id
+              WHERE old.trash_id=? LIMIT 1`).get(id);
+            if (duplicate) throw new DomainError('توجد نسخة مطابقة في الملف. راجع المستند الحالي قبل الاسترجاع.', 409);
+            touchArchive(this.db, doc.origin_id);
+            this.store.auditLog?.write({ section: 'archive', action: 'restore_file', actor, recordId: doc.origin_id, title: entry.title });
+          }
+          this.db.prepare(`UPDATE archive_documents SET archive_id=origin_id, trash_id=NULL, revision=revision+1
+            WHERE trash_id=?`).run(id);
         }
         const attachment = this.db.prepare('SELECT * FROM trash_attachments WHERE entry_id = ?').get(id);
         if (attachment) this.restoreAttachment(attachment);

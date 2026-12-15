@@ -104,7 +104,9 @@ export function inventory(db) {
     ? db.prepare(`SELECT count(*) count, coalesce(sum(size),0) bytes FROM ${table}`).get() : { count: 0, bytes: 0 };
   const documents = count('record_files');
   const cases = count('case_files');
-  return { documents, cases, count: documents.count + cases.count, bytes: documents.bytes + cases.bytes };
+  const archive = count('archive_document_versions');
+  return { documents, cases, archive, count: documents.count + cases.count + archive.count,
+    bytes: documents.bytes + cases.bytes + archive.bytes };
 }
 
 function inspect(path, operation) {

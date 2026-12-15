@@ -7,7 +7,8 @@ const sections = {
   cars: 'السيارات', assets: 'الأصول العقارية', people: 'الأفراد', owners: 'الشركات'
 };
 export const caseFileSection = 'المعاملات';
-const storageSections = new Set([...Object.values(sections), caseFileSection]);
+export const archiveSection = 'الأرشيف';
+const storageSections = new Set([...Object.values(sections), caseFileSection, archiveSection]);
 const legacySources = [
   { kind: 'assets', files: 'asset_attachments', docs: 'asset_documents', parent: 'asset_id' },
   { kind: 'owners', files: 'company_document_attachments', docs: 'company_documents', parent: 'company_id' }
@@ -260,7 +261,16 @@ export class FileStorage {
         entries.push(entry);
       }
     }
+    if (this.hasArchiveVersions()) {
+      for (const entry of this.db.prepare('SELECT * FROM archive_document_versions ORDER BY relative_path').iterate()) {
+        entries.push(entry);
+      }
+    }
     return entries;
+  }
+
+  hasArchiveVersions() {
+    return Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='archive_document_versions'").get());
   }
 
   hasCaseFiles() {
@@ -349,7 +359,8 @@ export class FileStorage {
     const extension = names.physical.slice(extensionAt);
     // Including the label keeps case-only renames distinct on case-insensitive filesystems.
     const fileKey = hash(JSON.stringify([entry.id, names.display])).slice(0, 16);
-    const table = folder.startsWith(`${caseFileSection}/`) ? 'case_files' : 'record_files';
+    const table = folder.startsWith(`${caseFileSection}/`) ? 'case_files'
+      : folder.startsWith(`${archiveSection}/`) ? 'archive_document_versions' : 'record_files';
     const registered = this.db.prepare(`SELECT 1 FROM ${table} WHERE relative_path = ?`);
     let data = entry.data;
     for (let attempt = 0; attempt < 100; attempt++) {
@@ -484,11 +495,15 @@ export class FileStorage {
         UNION ALL SELECT 1 FROM record_folders WHERE relative_path = ?`);
       const registeredCasePath = this.hasCaseFiles() && this.db.prepare(`SELECT 1 FROM case_files WHERE relative_path = ?
         OR (relative_path >= ? AND relative_path < ?) LIMIT 1`);
+      const archivePaths = this.hasArchiveVersions() && this.db.prepare(`SELECT 1 FROM archive_document_versions
+        WHERE relative_path = ? OR (relative_path >= ? AND relative_path < ?) LIMIT 1`);
       const complete = this.db.prepare('DELETE FROM pending_file_deletions WHERE relative_path = ?');
       for (const { relative_path: relativePath } of pending) {
         const casePath = relativePath.startsWith(`${caseFileSection}/`) &&
           registeredCasePath && registeredCasePath.get(relativePath, `${relativePath}/`, `${relativePath}0`);
-        if (!casePath && !registered.get(relativePath, relativePath)) {
+        const archivePath = relativePath.startsWith(`${archiveSection}/`) && archivePaths &&
+          archivePaths.get(relativePath, `${relativePath}/`, `${relativePath}0`);
+        if (!casePath && !archivePath && !registered.get(relativePath, relativePath)) {
           try {
             const path = this.absolutePath(relativePath);
             const stat = existing(path);

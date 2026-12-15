@@ -74,7 +74,7 @@ const fields = {
   parcel_number: 'رقم القطعة', plan_number: 'رقم المخطط', deed_number: 'رقم الصك',
   registry_number: 'رقم العقار في السجل العقاري', notes: 'الملاحظات', state: 'الحالة',
   category: 'نوع المستند', authority: 'الجهة المصدرة', reference_number: 'رقم المستند',
-  issue_date: 'تاريخ الإصدار', expiry_date: 'تاريخ الانتهاء', due_date: 'تاريخ الاستحقاق',
+  document_date: 'تاريخ المستند', issue_date: 'تاريخ الإصدار', expiry_date: 'تاريخ الانتهاء', due_date: 'تاريخ الاستحقاق',
   archived: 'الأرشفة', file: 'المرفق', version_order: 'ترتيب الإصدارات', version_number: 'رقم النسخة',
   login: 'اسم المستخدم', permissions: 'الصلاحيات', active: 'تفعيل الحساب', password: 'كلمة المرور',
   employee_code: 'رقم الموظف', salary_cents: 'الراتب الشهري', payroll_days: 'أيام احتساب أجر اليوم',
@@ -129,7 +129,7 @@ export function display(field, value) {
 // Values are opt-in. In particular never copy notes, credentials, IDs, contact data or payroll amounts.
 const allowed = new Set(`name type model city legal_form activity insurance_expiry inspection_expiry registration_expiry
   residency_expiry national_id_expiry property_type owner_type use district area state category authority issue_date
-  expiry_date due_date archived version_number login permissions active scheduled_in scheduled_out grace_minutes
+  document_date expiry_date due_date archived version_number login permissions active scheduled_in scheduled_out grace_minutes
   payroll_days actual_in actual_out effective_month status cabinet_no file_no title workflow_status priority position
   department assignee service provider archived_at effective_from month amount_halalas paid_at number value_halalas
   starts_on ends_on due_on paid_on annual_rent_halalas rent_due_halalas tax_due_halalas rent_paid_halalas tax_paid_halalas

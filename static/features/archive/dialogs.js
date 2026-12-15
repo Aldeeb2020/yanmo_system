@@ -46,27 +46,39 @@ function timeline(events) {
 export function removeFile(context, actions, file, parent) {
   const label = file.name.trim() || 'بلا بيان';
   confirmRemoval('حذف ملف من الأرشيف',
-    `نقل «${label}» من الدولاب ${file.cabinet_no}، ملف ${file.file_no} إلى سلة المحذوفات؟ يمكن للمدير استرجاعه منها.`,
+    `نقل «${label}» من الدولاب ${file.cabinet_no}، ملف ${file.file_no}${file.document_count ? ' مع جميع مستنداته (' + file.document_count + ') وإصداراتها' : ''} إلى سلة المحذوفات؟ يمكن للمدير استرجاعه منها.`,
     () => context.api(`${base}/${file.id}?revision=${file.revision}`, { method: 'DELETE' }),
     () => { parent?.close(); return actions.removed(); });
 }
 
-export async function inspectFile(context, actions, id) {
+export async function inspectFile(context, actions, id, showDocuments = false) {
   const file = await context.api(`${base}/${encodeURIComponent(id)}`);
+  if (!context.root.isConnected || !context.isAccountCurrent()) return;
+  const documents = file.document_count == null ? null : await import('/archive-documents.js');
   if (!context.root.isConnected || !context.isAccountCurrent()) return;
   const node = dialog('تفاصيل الملف', `<article class="archive-label" aria-hidden="true">
     <header><strong><img src="/dashboard-logo.png" alt="">ينمو العقارية</strong><span>الأرشيف</span></header>
     <div><bdi dir="ltr">${escape(file.code)}</bdi><span>دولاب <b>${file.cabinet_no}</b> · ملف <b>${file.file_no}</b></span></div>
     <p dir="auto">${escape(file.name.trim() || 'بلا بيان')}</p>
   </article><div class="archive-detail">
-    ${fileInfo(file)}
-    ${timeline(file.history)}
+    <div class="ar-original">${fileInfo(file)}${timeline(file.history)}</div>
     <div class="record-form-actions">
       <button type="button" class="button secondary" data-print>${icon('file', 17)}طباعة بطاقة</button>
       ${context.can('archive:edit') && context.can('archive:delete') ? `<button type="button" class="button secondary archive-danger" data-delete>${icon('trash', 17)}حذف</button>` : ''}
       ${context.can('archive:edit') ? `<button type="button" class="button primary" data-change>${icon('pencil', 17)}تعديل الملف</button>` : ''}
       <button type="button" class="button secondary" data-close>إغلاق</button>
     </div></div>`);
+  if (documents) {
+    documents.mountDocuments(context, node, file, actions, showDocuments, (latest) => {
+      Object.assign(file, latest);
+      node.querySelector('.ar-original').innerHTML = fileInfo(file) + timeline(file.history);
+      node.querySelector('.archive-label p').textContent = file.name.trim() || 'بلا بيان';
+      node.querySelector('.archive-label bdi').textContent = file.code;
+      const numbers = node.querySelectorAll('.archive-label span b');
+      numbers[0].textContent = file.cabinet_no;
+      numbers[1].textContent = file.file_no;
+    });
+  }
   node.querySelector('[data-close]').onclick = () => node.close();
   node.querySelector('[data-print]').onclick = async () => {
     const logo = node.querySelector('.archive-label img');

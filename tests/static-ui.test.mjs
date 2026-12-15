@@ -65,6 +65,7 @@ test('the homepage and all interface assets load before login', async (t) => {
     'search.js': 'text/javascript', 'search.css': 'text/css',
     'cases.js': 'text/javascript', 'cases.css': 'text/css',
     'utilities.js': 'text/javascript', 'utilities.css': 'text/css',
+    'archive-documents.js': 'text/javascript', 'archive-documents.css': 'text/css',
     'archive.js': 'text/javascript', 'archive-dialogs.js': 'text/javascript', 'archive.css': 'text/css',
     'rentals.js': 'text/javascript', 'rentals.css': 'text/css',
     'personal-board.js': 'text/javascript', 'personal-board.css': 'text/css',

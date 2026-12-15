@@ -91,6 +91,15 @@ export class Audit {
     const preview = path.endsWith('/preview') || url.searchParams.get('preview') === '1';
     const action = preview ? 'preview' : path.endsWith('.pdf') ? 'export_pdf' :
       path.endsWith('.xlsx') ? 'export_xlsx' : 'download_file';
+    const archive = /^\/api\/archive\/([\w-]+)\/documents\/([\w-]+)\/versions\/([\w-]+)\//.exec(path);
+    if (archive) {
+      const info = this.db.prepare(`SELECT f.code, d.name, v.version_number FROM archive_files f
+        JOIN archive_documents d ON d.archive_id=f.id JOIN archive_document_versions v ON v.document_id=d.id
+        WHERE f.id=? AND d.id=? AND v.id=?`).get(...archive.slice(1));
+      if (info) this.write({ section, action, recordId: archive[1], title: `${info.code} · ${info.name}`,
+        detail: `إصدار ${info.version_number}` });
+      return;
+    }
     const document = /^\/api\/(owners|assets|people|cars)\/[^/]+\/documents\/([\w-]+)\//.exec(path);
     const recordId = document?.[2] || /^\/api\/cases\/([\w-]+)\//.exec(path)?.[1];
     const table = ['car_documents', 'people_documents'].includes(section) ? 'record_documents' : section;

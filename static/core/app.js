@@ -23,8 +23,8 @@ let shell;
 let attendanceView;
 const compactWorkspace = matchMedia('(max-width: 900px)');
 
-const sectionNames = { dashboard: 'لوحة المتابعة', search: 'بحث', 'personal-board': 'لوحة الملاحظات', cases: 'متابعة المعاملات', utilities: 'الفواتير والعدادات', rentals: 'إدارة الإيجارات', archive: 'الأرشيف', archive_files: 'ملف أرشيف', cars: 'سيارات الشركة', owners: 'سجل الشركات', assets: 'الأصول العقارية', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات', record_documents: 'مستندات السيارات والأفراد', people: 'أفراد الشركة', attendance: 'الحضور والرواتب', settings: 'إعدادات النظام', users: 'الحسابات والصلاحيات', audit: 'سجل العمليات', trash: 'سلة المحذوفات' };
-const sectionIcons = { dashboard: 'grid', search: 'search', 'personal-board': 'stickyNote', cases: 'workflow', utilities: 'meter', rentals: 'key', archive: 'archive', archive_files: 'archive', cars: 'car', owners: 'building', assets: 'property', asset_documents: 'file', company_documents: 'file', record_documents: 'file', people: 'users', attendance: 'clock', settings: 'settings', users: 'shield', audit: 'history', trash: 'trash' };
+const sectionNames = { dashboard: 'لوحة المتابعة', search: 'بحث', 'personal-board': 'لوحة الملاحظات', cases: 'متابعة المعاملات', utilities: 'الفواتير والعدادات', rentals: 'إدارة الإيجارات', archive: 'الأرشيف', archive_files: 'ملف أرشيف', archive_documents: 'مستند أرشيف', cars: 'سيارات الشركة', owners: 'سجل الشركات', assets: 'الأصول العقارية', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات', record_documents: 'مستندات السيارات والأفراد', people: 'أفراد الشركة', attendance: 'الحضور والرواتب', settings: 'إعدادات النظام', users: 'الحسابات والصلاحيات', audit: 'سجل العمليات', trash: 'سلة المحذوفات' };
+const sectionIcons = { dashboard: 'grid', search: 'search', 'personal-board': 'stickyNote', cases: 'workflow', utilities: 'meter', rentals: 'key', archive: 'archive', archive_files: 'archive', archive_documents: 'file', cars: 'car', owners: 'building', assets: 'property', asset_documents: 'file', company_documents: 'file', record_documents: 'file', people: 'users', attendance: 'clock', settings: 'settings', users: 'shield', audit: 'history', trash: 'trash' };
 sectionNames.system = 'مركز التشغيل';
 sectionIcons.system = 'server';
 const recordKinds = ['owners', 'assets', 'cars', 'people'];
@@ -631,7 +631,7 @@ async function renderAudit(root, searchId) {
 async function renderTrash(root, searchId) {
   let entries = await api('/api/trash');
   if (!root.isConnected) return;
-  const types = { archive_files: 'ملف أرشيف', cars: 'سيارة', people: 'فرد', owners: 'شركة', assets: 'أصل عقاري', users: 'حساب',
+  const types = { archive_files: 'ملف أرشيف', archive_documents: 'مستند أرشيف', cars: 'سيارة', people: 'فرد', owners: 'شركة', assets: 'أصل عقاري', users: 'حساب',
     asset_documents: 'مستند عقاري', company_documents: 'مستند شركة', record_documents: 'مستند سيارة أو فرد',
     attachments: 'مرفق', attendance_employees: 'ملف حضور موظف', attendance_terms: 'شروط الراتب والدوام',
     attendance_days: 'سجل حضور يومي', attendance_company_settings: 'إعدادات حضور الشركة' };
@@ -702,9 +702,9 @@ try {
   operationsAvailable = config.system;
   auditAvailable = config.audit;
   if (operationsAvailable) {
-    permissions['archive:view'] = 'عرض الأرشيف والبحث في الملفات';
-    permissions['archive:edit'] = 'إضافة ملفات الأرشيف وتعديلها ونقلها';
-    permissions['archive:delete'] = 'حذف ملفات الأرشيف مع صلاحيتَي العرض والتعديل';
+    permissions['archive:view'] = 'عرض الأرشيف والبحث ومعاينة مستنداته وتنزيلها';
+    permissions['archive:edit'] = 'إضافة ملفات الأرشيف وتعديلها ونقلها ورفع المستندات وإصداراتها';
+    permissions['archive:delete'] = 'حذف ملفات الأرشيف ومستنداتها مع صلاحيتَي العرض والتعديل';
     permissions['archive:export'] = 'تصدير فهرس الأرشيف مع صلاحية العرض';
     permissions['users:admin'] = 'إدارة الحسابات والصلاحيات ومركز التشغيل والنسخ الاحتياطي';
   }

@@ -22,6 +22,8 @@ const staticFiles = new Map([
   ['/audit.css', ['features/audit/audit.css', css]],
   ['/archive.js', ['features/archive/archive.js', javascript]],
   ['/archive-dialogs.js', ['features/archive/dialogs.js', javascript]],
+  ['/archive-documents.js', ['features/archive/documents.js', javascript]],
+  ['/archive-documents.css', ['features/archive/documents.css', css]],
   ['/archive.css', ['features/archive/archive.css', css]],
   ['/assets.js', ['features/assets/assets.js', javascript]],
   ['/assets.css', ['features/assets/assets.css', css]],

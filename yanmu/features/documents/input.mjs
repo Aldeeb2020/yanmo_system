@@ -1,7 +1,19 @@
+import { matchesOfficePackage, xlsxType } from '../../formats/workbook.mjs';
 import { DomainError, expiryStatus, riyadhDay } from '../../shared/domain.mjs';
 import { documentFilename, requireVersionNumber } from '../../files/storage.mjs';
 import { input, requireBody, validation } from '../../shared/input.mjs';
 import { maxAttachmentBase64Length, maxAttachmentBytes, maxAttachmentMiB } from '../../shared/attachment-limits.mjs';
+
+export const officeFileOptions = {
+  message: 'اختر ملف PDF أو JPG أو PNG أو Word (DOCX) أو Excel (XLSX) سليمًا يطابق امتداده.',
+  formats: new Map([
+    ['docx', {
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      validate: (data) => matchesOfficePackage(data, 'docx'),
+    }],
+    ['xlsx', { mimeType: xlsxType, validate: (data) => matchesOfficePackage(data, 'xlsx') }],
+  ]),
+};
 
 const typesByExtension = new Map([['pdf', 'application/pdf'], ['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg']]);
 const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');

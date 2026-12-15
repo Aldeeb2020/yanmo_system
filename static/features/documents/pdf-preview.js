@@ -13,7 +13,7 @@ export async function mountPdfPreview(container, source, { printButton, title } 
     <button type="button" class="button secondary" data-pdf-next>الصفحة التالية</button>
   </div>
   <p data-pdf-status role="status">جارٍ عرض معاينة PDF…</p>
-  <canvas data-pdf-page role="img" hidden></canvas>`;
+  <canvas data-pdf-page dir="ltr" role="img" hidden></canvas>`;
   const toolbar = container.querySelector('.document-pdf-toolbar');
   const previous = toolbar.querySelector('[data-pdf-previous]');
   const next = toolbar.querySelector('[data-pdf-next]');
@@ -87,6 +87,8 @@ export async function mountPdfPreview(container, source, { printButton, title } 
 
   async function* printPages() {
     const sheet = container.ownerDocument.createElement('canvas');
+    // PDF.js positions glyphs itself. Inheriting RTL here shifts Arabic text out of place.
+    sheet.dir = 'ltr';
     try {
       for (let number = 1; number <= document.numPages; number++) {
         request.signal.throwIfAborted();

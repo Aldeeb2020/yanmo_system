@@ -269,7 +269,8 @@
 /* Print just the physical folder label, without the confidential notes or activity log. */
 @media print {
   body:has(.archive-label) { background: white; min-width: 0; }
-  body:has(.archive-label) > :not(#dialogs),
+  /* The attachment preview prints its own pages outside the open folder dialog. */
+  body:not(.document-printing):has(.archive-label) > :not(#dialogs),
   #dialogs:has(.archive-label) > :not(:has(.archive-label)),
   dialog:has(.archive-label) :is(.dialog-head, .archive-detail) { display: none; }
   dialog:has(.archive-label)::backdrop { background: transparent; }

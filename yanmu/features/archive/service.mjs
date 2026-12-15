@@ -1,3 +1,4 @@
+import { ArchiveDocuments, matchesDocument } from './documents.mjs';
 import { randomUUID } from 'node:crypto';
 import { DomainError, normalizeSearch } from '../../shared/domain.mjs';
 import { requireBody, validation } from '../../shared/input.mjs';
@@ -54,6 +55,8 @@ function querySpec(query) {
   }
   const state = query.get('state');
   if (state === 'notes') filters.push(noted);
+  else if (state === 'documents') filters.push('EXISTS (SELECT 1 FROM archive_documents WHERE archive_id=archive_files.id)');
+  else if (state === 'no_documents') filters.push('NOT EXISTS (SELECT 1 FROM archive_documents WHERE archive_id=archive_files.id)');
   else if (state) {
     if (!['filed', 'unnamed', 'vacant'].includes(state)) throw new DomainError('حالة الملف غير صالحة.');
     filters.push('state = ?');
@@ -64,11 +67,15 @@ function querySpec(query) {
   const term = normalizeSearch(raw);
   const code = archiveCode(term);
   if (code) {
-    filters.push('(code = ? OR yanmu_search_normalized(source_code) IN (?, ?))');
-    params.push(code, code, term);
+    // A reference such as 2026-017 can look like a cabinet/file number.
+    filters.push(`(code = ? OR yanmu_search_normalized(source_code) IN (?, ?) OR EXISTS (
+      SELECT 1 FROM archive_documents d WHERE d.archive_id=archive_files.id
+      AND yanmu_search_normalized(d.reference_number)=?))`);
+    params.push(code, code, term, term);
   } else if (term) {
-    filters.push(`NOT EXISTS (SELECT 1 FROM json_each(?)
-      WHERE instr(yanmu_search_normalized(concat_ws(' ', name, notes, extra_notes, code, source_code)), value) = 0)`);
+    filters.push(`NOT EXISTS (SELECT 1 FROM json_each(?) t
+      WHERE instr(yanmu_search_normalized(concat_ws(' ', name, notes, extra_notes, code, source_code)), t.value) = 0
+      AND NOT EXISTS (SELECT 1 FROM archive_documents d WHERE d.archive_id=archive_files.id AND ${matchesDocument('d','t.value')}))`);
     params.push(JSON.stringify(term.split(' ')));
   }
   const sort = query.get('sort') || 'location';
@@ -101,6 +108,7 @@ export class Archive {
   constructor(store) {
     this.store = store;
     this.db = store.db;
+    this.documents = new ArchiveDocuments(this);
   }
 
   list(query, permissions, { report = false } = {}) {
@@ -114,8 +122,11 @@ export class Archive {
     const total = this.db.prepare(`SELECT count(*) AS total ${from}`).get(...params).total;
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const page = Math.min(pages, archiveNumber(query.get('page')) || 1);
-    const files = this.db.prepare(`${sql} LIMIT ? OFFSET ?`).all(...params, pageSize, (page - 1) * pageSize);
-    return { files, cabinets, total, page, pages, page_size: pageSize };
+    const files = this.db.prepare(`SELECT page.*, (SELECT count(*) FROM archive_documents WHERE archive_id=page.id) AS document_count
+      FROM (${sql} LIMIT ? OFFSET ?) page`).all(...params, pageSize, (page - 1) * pageSize);
+    const documents = this.db.prepare(`SELECT count(*) AS total, count(DISTINCT archive_id) AS files
+      FROM archive_documents WHERE archive_id IS NOT NULL`).get();
+    return { files, cabinets, total, page, pages, page_size: pageSize, documents };
   }
 
   find(id) {
@@ -131,7 +142,8 @@ export class Archive {
       FROM archive_events WHERE record_id = ? ORDER BY id DESC`).all(id).map((event) => ({
       ...event, snapshot: JSON.parse(event.snapshot), changed_fields: JSON.parse(event.changed_fields),
     }));
-    return { ...file, history };
+    const { count } = this.db.prepare('SELECT count(*) AS count FROM archive_documents WHERE archive_id=?').get(id);
+    return { ...file, history, document_count: count };
   }
 
   insert(row, now) {

@@ -102,7 +102,8 @@ export function archiveWorkbook(rows) {
 
 export function archiveReport(rows, query) {
   const cabinet = archiveNumber(query.get('cabinet'));
-  const filters = { filed: 'الملفات المفهرسة', vacant: 'الأماكن الفارغة', unnamed: 'أرقام بلا بيان', notes: 'بها ملاحظات' };
+  const filters = { filed: 'الملفات المفهرسة', vacant: 'الأماكن الفارغة', unnamed: 'أرقام بلا بيان',
+    notes: 'بها ملاحظات', documents: 'بها مستندات', no_documents: 'بدون مستندات' };
   const title = 'فهرس الأرشيف';
   const subtitle = [
     cabinet ? `دولاب ${cabinet}` : 'كل الدواليب',

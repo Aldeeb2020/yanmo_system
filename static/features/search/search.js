@@ -6,7 +6,7 @@ const documentKinds = [
 ];
 
 const trashKinds = [
-  ['archive_files', 'ملف أرشيف'],
+  ['archive_files', 'ملف أرشيف'], ['archive_documents', 'مستند أرشيف'],
   ['cars', 'سيارة'], ['people', 'فرد'], ['owners', 'شركة'], ['assets', 'أصل عقاري'], ['users', 'حساب'],
   ['asset_documents', 'مستند عقاري'], ['company_documents', 'مستند شركة'], ['record_documents', 'مستند سيارة أو فرد'],
   ['attachments', 'مرفق'], ['attendance_employees', 'ملف حضور موظف'], ['attendance_terms', 'شروط الراتب والدوام'],

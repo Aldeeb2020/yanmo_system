@@ -65,6 +65,8 @@ function fileEntry(row, cards, edit, remove) {
     ${row.source_code && row.source_code !== row.code ? `<small>الأصلي <bdi dir="ltr">${escape(row.source_code)}</bdi></small>` : ''}</div>`;
   const title = `<button type="button" class="archive-open" data-open="${row.id}" aria-label="فتح ${name}، ${location}">
     ${folder}<span class="${row.state === 'filed' ? '' : 'archive-badge ' + row.state}">${name}</span></button>`;
+  const documents = row.document_count == null ? '' : `<button type="button" class="archive-doc-link" data-documents="${row.id}"
+    aria-label="مستندات ${name} · ${row.document_count}">${icon('file', 15)}المستندات <b>${number.format(row.document_count)}</b></button>`;
   const notes = [row.notes, row.extra_notes].filter((v) => v.trim())
     .map((v) => `<span dir="auto">${escape(v.trim())}</span>`).join('');
   const actions = `<div class="archive-row-actions">
@@ -73,9 +75,9 @@ function fileEntry(row, cards, edit, remove) {
     <button type="button" class="icon-button" data-open="${row.id}" title="عرض التفاصيل" aria-label="تفاصيل ${row.code}">${icon('chevronLeft', 18)}</button>
   </div>`;
   if (cards) return `<article class="archive-card" data-row="${row.id}">
-    <div class="archive-card-head">${code}</div>${title}
+    <div class="archive-card-head">${code}${documents}</div>${title}
     <div class="archive-notes">${notes}</div>${actions}</article>`;
-  return `<tr data-row="${row.id}"><td>${code}</td><td>${title}</td>
+  return `<tr data-row="${row.id}"><td>${code}</td><td>${title}${documents}</td>
     <td><div class="archive-notes">${notes || '<span class="archive-dash">—</span>'}</div></td><td>${actions}</td></tr>`;
 }
 
@@ -131,7 +133,7 @@ export async function renderArchive(context, initialId) {
   const sizeSearch = new ResizeObserver(([entry]) => {
     const width = entry.contentRect.width;
     search.placeholder = width < 190 ? 'بحث في الأرشيف' : width < 330 ? 'ابحث بالاسم أو الرقم' :
-      'ابحث بالبيان أو الملاحظات أو الرقم مثل \u20662_49\u2069';
+      'ابحث بالبيان أو المستند أو الرقم مثل \u20662_49\u2069';
     if (!root.isConnected) sizeSearch.disconnect();
   });
   sizeSearch.observe(search.parentElement);
@@ -150,12 +152,25 @@ export async function renderArchive(context, initialId) {
   }
 
   function draw(params) {
+    if (data.documents && !state.querySelector('[value="documents"]')) {
+      state.add(new Option('بها مستندات', 'documents'));
+      state.add(new Option('بدون مستندات', 'no_documents'));
+      search.title = 'ابحث في بيانات الملف وعناوين مستنداته وأرقامها المرجعية وأسماء المرفقات';
+      if (!document.querySelector('link[href="/archive-documents.css"]')) {
+        const style = document.createElement('link');
+        style.rel = 'stylesheet';
+        style.href = '/archive-documents.css';
+        document.head.append(style);
+      }
+    }
     const totals = data.cabinets.reduce((sum, c) => ({
       count: sum.count + c.total, vacant: sum.vacant + c.vacant, unnamed: sum.unnamed + c.unnamed,
     }), { count: 0, vacant: 0, unnamed: 0 });
     const filed = totals.count - totals.vacant - totals.unnamed;
     get('[data-summary]').textContent = totals.count
-      ? [`${number.format(filed)} ملفًا مفهرسًا`, totals.vacant && `${totals.vacant} أماكن فارغة`,
+      ? [`${number.format(filed)} ملفًا مفهرسًا`,
+        data.documents?.total && `المستندات ${number.format(data.documents.total)} · الملفات ذات المرفقات ${number.format(data.documents.files)}`,
+        totals.vacant && `${totals.vacant} أماكن فارغة`,
         totals.unnamed && `${totals.unnamed} بلا بيان`].filter(Boolean).join('   ·   ')
       : 'سجّل محتويات الملفات وحدّد مواقعها في الدواليب.';
     cabinets.innerHTML = cabinetButtons(data.cabinets, cabinet, totals.count);
@@ -222,6 +237,7 @@ export async function renderArchive(context, initialId) {
         row.scrollIntoView({ block: 'nearest' });
       }
     },
+    refresh: () => load(),
     removed: () => load(),
     imported: () => { clearFilters(); return load(); },
   });
@@ -255,11 +271,11 @@ export async function renderArchive(context, initialId) {
       return drawFiles();
     }
     if (d.row && window.getSelection()?.toString()) return;
-    const row = data?.files.find((f) => f.id === (d.open || d.row || d.edit || d.remove));
+    const row = data?.files.find((f) => f.id === (d.open || d.row || d.edit || d.remove || d.documents));
     if (!row) return;
     if (d.edit) return editFile(context, actionsFor(), row);
     if (d.remove) return removeFile(context, actionsFor(), row);
-    inspectFile(context, actionsFor(), row.id).catch((error) => toast(error.message, 'error'));
+    inspectFile(context, actionsFor(), row.id, Boolean(d.documents)).catch((error) => toast(error.message, 'error'));
   });
   await load();
   if (initialId && root.isConnected && data) {

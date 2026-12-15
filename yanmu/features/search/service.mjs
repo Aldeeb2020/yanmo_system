@@ -1,4 +1,5 @@
 import { assetOwnerNameSql, assetOwnershipSource } from '../assets/service.mjs';
+import { matchesDocument } from '../archive/documents.mjs';
 import { archiveCode } from '../archive/register.mjs';
 import { actions as auditActions, sections as auditSections, visibleSection } from '../audit/catalog.mjs';
 import { CASE_STATUSES } from '../cases/statuses.mjs';
@@ -23,7 +24,7 @@ const labels = {
   utility_service: { water: 'المياه', electricity: 'الكهرباء', internet: 'الإنترنت' },
   event: { create: 'إضافة سجل', update: 'تعديل سجل', delete: 'حذف سجل', import: 'استيراد حضور', restore: 'استرجاع سجل', archive_import: 'استيراد الأرشيف' },
   kind: {
-    archive: 'الأرشيف', archive_files: 'ملف أرشيف',
+    archive: 'الأرشيف', archive_files: 'ملف أرشيف', archive_documents: 'مستند أرشيف',
     cars: 'السيارات', owners: 'الشركات', people: 'الأفراد', assets: 'الأصول العقارية',
     users: 'الحسابات', asset_documents: 'مستندات العقارات', company_documents: 'وثائق الشركات',
     record_documents: 'مستندات السيارات والأفراد', attachments: 'المرفقات', attendance: 'الحضور والرواتب',
@@ -224,7 +225,7 @@ function ledgerSource(permissions, params) {
 function select(source, query, permissions, term, field, params, caseAssignee) {
   const { section, kind, from, scope, id, title, subtitle, details, parent, sortDate, fields, additionalFields, filters } = source;
   const conditions = scope ? [scope] : [];
-  if (section === 'trash' && !permissions.has('archive:view')) conditions.push("t.kind <> 'archive_files'");
+  if (section === 'trash' && !permissions.has('archive:view')) conditions.push("t.kind NOT IN ('archive_files','archive_documents')");
   if (section === 'cases' && caseAssignee !== undefined) {
     conditions.push('c.assignee_user_id = ?');
     params.push(caseAssignee);
@@ -249,6 +250,11 @@ function select(source, query, permissions, term, field, params, caseAssignee) {
       if (code && (!field || field === 'code')) {
         matches = '(af.code = ? OR yanmu_search_normalized(af.source_code) IN (?, request.term))';
         params.push(code, code);
+        if (!field) matches = `(${matches} OR EXISTS (SELECT 1 FROM archive_documents d
+          WHERE d.archive_id=af.id AND yanmu_search_normalized(d.reference_number)=request.term))`;
+      } else if (!field) {
+        matches = `NOT EXISTS (SELECT 1 FROM json_each(request.words) t WHERE instr(${text},t.value)=0
+          AND NOT EXISTS (SELECT 1 FROM archive_documents d WHERE d.archive_id=af.id AND ${matchesDocument('d','t.value')}))`;
       } else if (field === 'cabinet_no' || field === 'file_no') {
         matches = fields[field][0] + ' = request.term';
       }

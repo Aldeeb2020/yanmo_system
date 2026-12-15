@@ -1,23 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { matchesOfficePackage, xlsxType } from '../../formats/workbook.mjs';
 import { input, requireBody, validation } from '../../shared/input.mjs';
-import { readDocumentFile } from '../documents/input.mjs';
+import { readDocumentFile, officeFileOptions } from '../documents/input.mjs';
 import { caseFileSection, documentFilename, filenameSuffixBytes, folderName } from '../../files/storage.mjs';
 import { DomainError } from '../../shared/domain.mjs';
 
 const publicColumns = 'id, title, filename, original_filename, mime_type, size, uploaded_at, uploaded_by';
 const titleLimit = 200;
-const caseFileOptions = {
-  message: 'اختر ملف PDF أو JPG أو PNG أو Word (DOCX) أو Excel (XLSX) سليمًا يطابق امتداده.',
-  formats: new Map([
-    ['docx', {
-      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      validate: (data) => matchesOfficePackage(data, 'docx'),
-    }],
-    ['xlsx', { mimeType: xlsxType, validate: (data) => matchesOfficePackage(data, 'xlsx') }],
-  ]),
-};
 
 function fileTitle(value) {
   const errors = {};
@@ -60,7 +49,7 @@ export class CaseFiles {
 
   attach(record, stage, payload, actor) {
     requireBody(payload);
-    const attachment = readDocumentFile(payload.file, undefined, undefined, caseFileOptions);
+    const attachment = readDocumentFile(payload.file, undefined, undefined, officeFileOptions);
     if (!attachment) throw validation({ file: 'اختر ملفًا لإرفاقه بالمرحلة.' });
     const { data, mime_type: mimeType, original_filename: originalFilename, size } = attachment;
     const originalTitle = originalFilename.slice(0, originalFilename.lastIndexOf('.')).trim()

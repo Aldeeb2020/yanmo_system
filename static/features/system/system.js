@@ -128,6 +128,7 @@ function storage(s) {
       row('المرفقات', bytes(s.files.bytes)) + row('الحزم المشفّرة', bytes(s.backups)) +
       row('إجمالي هذه الملفات', bytes(s.dbBytes + s.files.bytes + s.backups)), icon('server'))}
     ${panel('تفاصيل التخزين', row('مرفقات السجلات وإصداراتها', s.files.documents.count + ' · ' + bytes(s.files.documents.bytes)) +
+      (s.files.archive ? row('نسخ مستندات الأرشيف بما فيها المحذوفات', s.files.archive.count + ' · ' + bytes(s.files.archive.bytes)) : '') +
       row('مرفقات المعاملات', s.files.cases.count + ' · ' + bytes(s.files.cases.bytes)) +
       row('عدد النسخ المشفّرة', s.list.length) + row('المساحة المقترحة لاختبار آخر نسخة', s.list.length ? bytes(s.list[0].bytes * 3 + 64 * 1024 ** 2) : '—') +
       '<p class="ops-muted">يشمل الحساب الملفات المسجّلة وحزم هذا المركز. قد يحتوي القرص على ملفات أخرى.</p>', link('backups', 'النسخ'))}

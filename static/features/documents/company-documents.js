@@ -516,7 +516,7 @@ function previewVersion(context, path, version) {
     name: version.original_filename || version.filename });
 }
 
-function openDocumentPreview(context, { source, download, title, filename, name }) {
+export function openDocumentPreview(context, { source, download, title, filename, name }) {
   const node = context.dialog(title, `<div class="document-version-preview">
     <bdi>${context.escape(name)}</bdi><img src="${context.escape(source)}" alt="${context.escape(title)}">
     <p class="form-error" role="alert" hidden>تعذّر تحميل المعاينة. أعد فتحها للمحاولة مرة أخرى.</p>
