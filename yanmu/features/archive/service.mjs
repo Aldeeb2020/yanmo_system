@@ -157,7 +157,7 @@ export class Archive {
   save(payload, actor, permissions, id) {
     requireEdit(permissions);
     requireBody(payload);
-    return this.store.transaction(() => {
+    const result = this.store.transaction(() => {
       const current = id ? this.find(id) : null;
       if (current) assertCurrent(current, payload.revision);
       const row = values(payload, current);
@@ -173,9 +173,12 @@ export class Archive {
       const saved = current ? this.db.prepare(`UPDATE archive_files SET cabinet_no = ?, file_no = ?, name = ?,
         notes = ?, extra_notes = ?, revision = revision + 1, updated_at = ? WHERE id = ? RETURNING *`)
         .get(row.cabinet_no, row.file_no, row.name, row.notes, row.extra_notes, now, id) : this.insert(row, now);
+      if (current && changed.includes('name')) this.store.files.syncArchiveFolder(saved);
       logArchiveEvent(this.db, saved, current ? 'update' : 'create', actor, changed);
       return saved;
     });
+    if (id) this.store.files.flushDeletions();
+    return result;
   }
 
   remove(id, revision, actor, permissions) {

@@ -54,6 +54,10 @@ function physicalName(value) {
   return deviceName.test(value) ? `_${value}` : value;
 }
 
+export function archiveFolder(record) {
+  return archiveSection + '/' + folderName(record.name, record.id, 'بلا بيان');
+}
+
 export function folderName(name, id, fallback) {
   const label = safeSegment(name, 36) || fallback;
   return physicalName(`${label} - ${hash(JSON.stringify([id, label])).slice(0, 18)}`);
@@ -235,6 +239,25 @@ export class FileStorage {
     const ownerColumn = legacy ? 'company_id' : kind === 'owners' ? 'owner_company_id' : 'owner_person_id';
     for (const { id } of this.db.prepare(`SELECT id FROM assets WHERE ${ownerColumn} = ?`).iterate(ownerId)) {
       this.ensureRecord('assets', id);
+    }
+  }
+
+  syncArchiveFolder(record) {
+    const folder = archiveFolder(record);
+    // Include separately trashed documents so restoring them never revives a stale path.
+    const rows = this.db.prepare(`SELECT v.*, d.name FROM archive_document_versions v
+      JOIN archive_documents d ON d.id=v.document_id
+      WHERE d.archive_id=? OR (d.trash_id IS NOT NULL AND d.origin_id=?)`).all(record.id, record.id);
+    const moving = rows.filter((row) => !row.relative_path.startsWith(folder + '/'));
+    if (!moving.length) return;
+    this.ensureDirectory(folder);
+    const update = this.db.prepare('UPDATE archive_document_versions SET relative_path=? WHERE id=?');
+    for (const entry of moving) {
+      const filename = documentFilename(entry.name, entry.mime_type, 'مستند', entry.version_number, filenameSuffixBytes);
+      const path = this.placeAttachment(folder, entry, { display: filename, physical: filename });
+      update.run(path, entry.id);
+      this.queueDeletion(entry.relative_path);
+      this.queueDeletion(entry.relative_path.slice(0, entry.relative_path.lastIndexOf('/')));
     }
   }
 
@@ -523,6 +546,16 @@ export class FileStorage {
 
   prepare() {
     this.syncFolders();
+    if (this.hasArchiveVersions()) {
+      const records = this.db.prepare(`SELECT f.id, f.name, min(v.relative_path) AS first, max(v.relative_path) AS last
+        FROM archive_document_versions v JOIN archive_documents d ON d.id=v.document_id
+        JOIN archive_files f ON f.id=d.origin_id GROUP BY f.id`).all();
+      for (const record of records) {
+        const prefix = archiveFolder(record) + '/';
+        if (record.first.startsWith(prefix) && record.last.startsWith(prefix)) continue;
+        this.store.transaction(() => this.syncArchiveFolder(record));
+      }
+    }
     this.flushDeletions();
     const priorMode = this.db.prepare('PRAGMA secure_delete').get().secure_delete;
     this.db.exec('PRAGMA secure_delete = ON');

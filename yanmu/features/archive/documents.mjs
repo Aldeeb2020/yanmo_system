@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DomainError, normalizeSearch, expiryStatus, riyadhDay } from '../../shared/domain.mjs';
 import { input, requireBody, validation } from '../../shared/input.mjs';
-import { archiveSection, documentFilename, filenameSuffixBytes } from '../../files/storage.mjs';
+import { archiveFolder, documentFilename, filenameSuffixBytes } from '../../files/storage.mjs';
 import { readDocumentFile, officeFileOptions } from '../documents/input.mjs';
 import { changesFor } from '../audit/catalog.mjs';
 
@@ -131,7 +131,7 @@ export class ArchiveDocuments {
     if (!file) throw validation({ file: 'اختر ملفًا للرفع.' });
     const sha = createHash('sha256').update(file.data).digest('hex');
     return this.store.transaction(() => {
-      this.archive.find(parent);
+      const record = this.archive.find(parent);
       const previous = id && this.find(parent, id);
       if (previous) current(previous, payload.revision);
       const duplicate = this.db.prepare(`SELECT d.name, v.version_number FROM archive_document_versions v
@@ -151,8 +151,7 @@ export class ArchiveDocuments {
       const doc = this.find(parent, id);
       const version = this.db.prepare('SELECT coalesce(max(version_number),0)+1 AS n FROM archive_document_versions WHERE document_id=?').get(id).n;
       const versionId = randomUUID();
-      // Immutable paths keep filing and renaming fast, even for a large archive.
-      const folder = `${archiveSection}/${parent}`;
+      const folder = archiveFolder(record);
       const filename = documentFilename(doc.name, file.mime_type, 'مستند', version, filenameSuffixBytes);
       this.store.files.ensureDirectory(folder);
       const relative = this.store.files.placeAttachment(folder, { id: versionId, data: file.data, size: file.size, sha256: sha },

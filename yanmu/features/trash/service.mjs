@@ -189,6 +189,7 @@ export class Trash {
             logArchiveEvent(this.db, row, 'restore', actor);
           }
           this.insertSnapshot(item);
+          if (item.table === 'archive_files') this.files.syncArchiveFolder(item.row);
         }
         if (archive) {
           const doc = this.db.prepare('SELECT origin_id FROM archive_documents WHERE trash_id=? LIMIT 1').get(id);

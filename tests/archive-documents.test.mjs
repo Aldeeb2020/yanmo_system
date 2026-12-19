@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { archiveFolder, FileStorage } from '../yanmu/files/storage.mjs';
+import { Store } from '../yanmu/db/store.mjs';
 import { fileRootFor } from '../yanmu/files/snapshot.mjs';
 import { backupFile, keyPath, inventory, protect, recover } from '../yanmu/features/system/vault.mjs';
 import { writeAttendanceWorkbook, xlsxType } from '../yanmu/formats/workbook.mjs';
@@ -175,4 +177,54 @@ test('the register counts documents once, filters numeric references and pages t
   await remove(admin, docs + '/' + last.id, 2);
   assert.equal((await admin.request('archive?q=2026-22')).total, 0);
   assert.deepEqual((await admin.request('archive')).documents, { total: 21, files: 1 });
+});
+
+test('legacy archive directories migrate once, follow renames and retain trashed versions and unrelated files', async (t) => {
+  let store;
+  t.after(() => store?.close());
+  const { admin, docs, parent, dbPath, file } = await setup(t);
+  const saved = await admin.add(docs, payload);
+  const doc = docs + '/' + saved.id;
+  await admin.add(doc + '/versions', { revision: 1, file: pdf('second') });
+  const extra = await admin.add(docs, { file: pdf('other') });
+  await remove(admin, docs + '/' + extra.id, 1);
+  store = new Store(dbPath);
+  const root = fileRootFor(dbPath);
+  const storage = new FileStorage(store, root);
+  const paths = () => store.db.prepare('SELECT id, relative_path FROM archive_document_versions ORDER BY id').all();
+  assert.equal(paths().length, 3);
+  const old = 'الأرشيف/' + file.id;
+  mkdirSync(join(root, old));
+  for (const row of paths()) {
+    assert.ok(row.relative_path.startsWith('الأرشيف/الموردون - '));
+    const legacy = old + '/' + row.relative_path.split('/').at(-1);
+    renameSync(join(root, row.relative_path), join(root, legacy));
+    store.db.prepare('UPDATE archive_document_versions SET relative_path=? WHERE id=?').run(legacy, row.id);
+  }
+  storage.prepare();
+  assert.ok(!existsSync(join(root, old)));
+  const initial = paths();
+  storage.prepare();
+  assert.deepEqual(paths(), initial);
+  const unmanaged = join(dirname(join(root, initial[0].relative_path)), 'manual.txt');
+  writeFileSync(unmanaged, 'keep');
+  const renamed = await admin.request(parent, { method: 'PATCH', body: {
+    revision: (await admin.request(parent)).revision, name: 'عقود / خدمات',
+  } });
+  assert.equal(readFileSync(unmanaged, 'utf8'), 'keep');
+  for (const row of paths()) assert.ok(row.relative_path.startsWith(archiveFolder(renamed) + '/'));
+  for (const row of initial) assert.ok(!existsSync(join(root, row.relative_path)));
+  await restore(admin, (await admin.request('trash')).find((e) => e.kind === 'archive_documents').id);
+  assert.deepEqual(await bytes(admin, doc + '/versions/' + saved.version_id + '/download'), Buffer.from(payload.file.data, 'base64'));
+  const prior = paths();
+  const bad = join(root, prior.at(-1).relative_path);
+  const original = readFileSync(bad);
+  writeFileSync(bad, 'broken');
+  await admin.request(parent, { method: 'PATCH', status: 503, body: {
+    revision: (await admin.request(parent)).revision, name: 'تغيير مرفوض',
+  } });
+  assert.deepEqual(paths(), prior);
+  assert.equal((await admin.request(parent)).name, renamed.name);
+  writeFileSync(bad, original);
+  for (const entry of storage.entries()) storage.readEntry(entry);
 });
