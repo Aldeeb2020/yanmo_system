@@ -27,7 +27,7 @@ test('audit backfills over 300 historical events once, remains append-only, and 
       insert.run('2026-12-13T20:59:59.999Z');
       insert.run('2026-12-13T21:00:00.000Z');
     });
-    assert.deepEqual(store.migrate(), [37, 38]);
+    assert.deepEqual(store.migrate(), [37, 38, 39]);
     new Audit(store);
     const get = (query) => listEvents(store.db, new URLSearchParams(query), permissions);
     const last = get({ page: 13 });

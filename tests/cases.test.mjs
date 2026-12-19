@@ -37,7 +37,7 @@ test('transaction stages track progress, responsibility, ordering and history', 
     title: 'تجهيز المستندات', assignee: 'مها السالم', notes: 'مراجعة المرفقات', status: 'in_progress',
   });
   const draftId = first.stages[0].id;
-  assert.equal(first.status, 'in_progress');
+  assert.equal(first.status, 'pending');
   assert.equal(first.current_stage_id, draftId);
   assert.equal(first.stages[0].assignee, 'مها السالم');
   const second = await admin.add(`${path}/stages`, { title: 'مراجعة الطلب' });
@@ -48,19 +48,19 @@ test('transaction stages track progress, responsibility, ordering and history', 
 
   await admin.request(`${path}/stages/${draftId}`, { method: 'PATCH', body: { status: 'completed' } });
   const complete = await admin.request(`${path}/stages/${reviewId}`, { method: 'PATCH', body: { status: 'completed' } });
-  assert.equal(complete.status, 'completed');
+  assert.equal(complete.status, 'pending');
   assert.equal(complete.completed_stages, 2);
   assert.equal(complete.current_stage_id, null);
   assert(complete.stages.every(({ completed_at }) => completed_at));
   assert(complete.history.length >= 5);
-  const listing = await admin.request('cases?' + new URLSearchParams({ status: 'completed', q: 'TX-٠٠٤١٩' }));
+  const listing = await admin.request('cases?' + new URLSearchParams({ status: 'pending', q: 'TX-٠٠٤١٩' }));
   assert.deepEqual(listing.cases.map(({ id }) => id), [transaction.id]);
 
   const archived = await admin.request(path, { method: 'PATCH', body: { archived: true } });
   assert.equal(archived.status, 'archived');
   await admin.request(`${path}/stages/${reviewId}`, { method: 'PATCH', status: 409, body: { status: 'pending' } });
   const restored = await admin.request(path, { method: 'PATCH', body: { archived: false } });
-  assert.equal(restored.status, 'completed');
+  assert.equal(restored.status, 'pending');
 });
 
 test('stage attachments stay scoped and follow edited names through backup and restore', async (t) => {
@@ -257,5 +257,43 @@ test('legacy transactions only receive an account when the original creator can 
     assert.equal(get.get(id).creator_user_id, account);
     assert.equal(get.get(id).assignee_user_id, account);
   }
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+});
+
+test('every workflow option can be chosen independently on a stage', async (t) => {
+  const { admin } = await fixtures(t);
+  const { statuses } = await admin.request('cases/options');
+  const record = await admin.add('cases', { title: 'متابعة', status: 'awaiting_invoice' });
+  const path = 'cases/' + record.id;
+  const first = await admin.add(path + '/stages', { title: 'الأولى', status: 'paid' });
+  const stage = path + '/stages/' + first.stages[0].id;
+  await admin.add(path + '/stages', { title: 'الثانية', status: 'reviewed' });
+  for (const [status] of statuses) {
+    const saved = await admin.request(stage, { method: 'PATCH', body: { status } });
+    assert.equal(saved.status, 'awaiting_invoice');
+    assert.deepEqual(saved.stages.map((s) => s.status), [status, 'reviewed']);
+    assert.equal(saved.completed_stages, Number(['processed', 'completed'].includes(status)));
+    assert.equal(Boolean(saved.stages[0].completed_at), Boolean(saved.completed_stages));
+  }
+  await admin.request(stage, { method: 'PATCH', body: { status: 'invalid' }, status: 400 });
+  const updated = await admin.request(path, { method: 'PATCH', body: { status: 'completed' } });
+  assert.deepEqual(updated.stages.map((s) => s.status), [statuses.at(-1)[0], 'reviewed']);
+  assert.equal((await admin.request('search?section=cases&q=بانتظار استلام المستندات')).total, 1);
+});
+
+test('migration freezes previously calculated statuses and preserves stage ids', (t) => {
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  store.migrate(38);
+  const { db } = store;
+  db.exec("INSERT INTO cases (id,title,created_at,updated_at) VALUES ('c','case','2026-01-01','2026-01-01')");
+  db.exec("INSERT INTO case_stages (id,case_id,title,position,status) VALUES ('s','c','stage',1,'blocked')");
+  db.prepare("INSERT INTO case_files VALUES ('f','s','file','files/x.pdf','x.pdf','x.pdf','application/pdf',5,?,'2026-01-01','admin')").run('a'.repeat(64));
+  assert.deepEqual(store.migrate(), [39]);
+  assert.equal(db.prepare("SELECT stage_id FROM case_files WHERE id = 'f'").get().stage_id, 's');
+  db.exec("UPDATE case_stages SET status='paid' WHERE id='s'");
+  const row = db.prepare('SELECT * FROM case_overview').get();
+  assert.equal(row.status, 'blocked');
+  assert.equal(row.current_stage_status, 'paid');
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 });

@@ -20,7 +20,7 @@ const labels = {
   type: { saudi: 'سعودي', expat: 'غير سعودي', land: 'أرض', building: 'مبنى', unit: 'وحدة' },
   state: { active: 'نشط', sold: 'مباع', archived: 'مؤرشف' },
   case_state: { ...Object.fromEntries(CASE_STATUSES), archived: 'مؤرشفة' },
-  case_stage_state: { pending: 'بانتظار البدء', in_progress: 'قيد التنفيذ', blocked: 'متعثرة', completed: 'مكتملة' },
+  case_stage_state: Object.fromEntries(CASE_STATUSES),
   utility_service: { water: 'المياه', electricity: 'الكهرباء', internet: 'الإنترنت' },
   event: { create: 'إضافة سجل', update: 'تعديل سجل', delete: 'حذف سجل', import: 'استيراد حضور', restore: 'استرجاع سجل', archive_import: 'استيراد الأرشيف' },
   kind: {
@@ -45,7 +45,7 @@ const auditEvent = "json_extract(e.value, '$.event_type')";
 const auditKey = `${auditKind} || '-' || json_extract(e.value, '$.id')`;
 const caseStateLabel = "yanmu_search_label('case_state', c.status)";
 const archivedCaseWorkflowLabel = `CASE WHEN c.archived = 1
-  THEN yanmu_search_label('case_state', coalesce(c.workflow_status, c.derived_status)) END`;
+  THEN yanmu_search_label('case_state', coalesce(c.workflow_status, 'pending')) END`;
 
 function label(group, value) {
   return Object.hasOwn(labels[group], value) ? labels[group][value] : value;

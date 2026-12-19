@@ -12,7 +12,7 @@ export { DomainError, expiry_status, expiryStatus, mobileNumber, riyadhDay } fro
 const migrations = fileURLToPath(new URL('../migrations/', import.meta.url));
 const tableRebuildMigrations = [
   '026_people_optional_details.sql', '029_asset_registered_owners.sql', '030_asset_legal_owners.sql',
-  '031_attachment_size_limit.sql',
+  '031_attachment_size_limit.sql', '039_independent_stage_statuses.sql',
 ];
 const carOwnerLinkPrefix = 'car-owner-';
 const kinds = ['cars', 'people', 'owners'];

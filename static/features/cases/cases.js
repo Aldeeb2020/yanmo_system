@@ -1,11 +1,11 @@
 import { maxAttachmentBytes, maxAttachmentMiB } from '/attachment-limits.js';
 
-const stageStatuses = {
-  pending: ['بانتظار البدء', 'clock'],
-  in_progress: ['قيد التنفيذ', 'clock'],
-  blocked: ['متعثرة', 'alert'],
-  completed: ['مكتملة', 'check'],
-};
+function statusStyle(status) {
+  if (['completed', 'processed'].includes(status)) return ['completed', 'check'];
+  if (['blocked', 'cancelled', 'agency_rejected', 'unable_to_complete', 'stopped_by_management', 'needs_revision'].includes(status)) return ['blocked', 'alert'];
+  return [status === 'pending' ? 'pending' : 'in_progress', 'clock'];
+}
+
 const priorities = { low: 'منخفضة', normal: 'عادية', high: 'عالية', urgent: 'عاجلة' };
 const metrics = [
   ['open', 'المفتوحة', 'file'], ['in_progress', 'قيد التنفيذ', 'clock'],
@@ -40,7 +40,6 @@ const countForms = {
 
 const asCount = (value) => digits.format(value || 0);
 const priorityOptions = Object.entries(priorities);
-const stageOptions = Object.entries(stageStatuses).map(([key, [name]]) => [key, name]);
 
 function counted(value, key) {
   const [one, two, few, many] = countForms[key];
@@ -83,25 +82,18 @@ function statusBadge(context, state, name, symbol) {
   return `<span class="cases-status cases-${state}">${context.icon(symbol, 14)}<span>${context.escape(name)}</span></span>`;
 }
 
-function stageStatus(context, status) {
-  const state = Object.hasOwn(stageStatuses, status) ? status : 'pending';
-  const [name, symbol] = stageStatuses[state];
-  return statusBadge(context, state, name, symbol);
-}
-
 function workflowLabel(statuses, status) {
   return statuses.find(([key]) => key === status)?.[1];
 }
 
 function workflowStatus(context, statuses, status) {
   if (status === 'archived') return statusBadge(context, 'archived', 'مؤرشفة', 'archive');
-  const state = Object.hasOwn(stageStatuses, status) ? status : 'pending';
-  const [fallback, symbol] = stageStatuses[state];
-  return statusBadge(context, state, workflowLabel(statuses, status) || fallback, symbol);
+  const [state, symbol] = statusStyle(status);
+  return statusBadge(context, state, workflowLabel(statuses, status) || status, symbol);
 }
 
 function recordStatus(context, statuses, record) {
-  const retained = record.workflow_status || record.derived_status;
+  const retained = record.workflow_status || 'pending';
   return workflowStatus(context, statuses, record.status) +
     (record.archived && retained ? workflowStatus(context, statuses, retained) : '');
 }
@@ -381,7 +373,7 @@ function detailHeader(context, record, statuses, editable, admin) {
   </header>`;
 }
 
-function timeline(context, record, selected, editable) {
+function timeline(context, record, selected, editable, statuses) {
   const { escape, icon } = context;
   return `<aside class="panel cases-timeline" aria-labelledby="cases-timeline-title">
     <header>
@@ -390,8 +382,9 @@ function timeline(context, record, selected, editable) {
     </header>
     ${record.stages.length ? `<ol class="cases-stages">
       ${record.stages.map((stage) => {
-        const [label, symbol] = stageStatuses[stage.status] || stageStatuses.pending;
-        return `<li class="cases-stage-node cases-stage-${Object.hasOwn(stageStatuses, stage.status) ? stage.status : 'pending'}">
+        const [state, symbol] = statusStyle(stage.status);
+        const label = escape(workflowLabel(statuses, stage.status) || stage.status);
+        return `<li class="cases-stage-node cases-stage-${state}">
           <a href="#${caseRoute(record.id, stage.id)}"${selected?.id === stage.id ? ' aria-current="step"' : ''}>
             <span class="cases-stage-number" aria-label="المرحلة ${asCount(stage.position)}">${stage.status === 'pending' ? asCount(stage.position) : icon(symbol, 17)}</span>
             <span class="cases-stage-item">
@@ -445,19 +438,12 @@ function stageFiles(context, record, stage, editable) {
   </section>`;
 }
 
-function stageWorkspace(context, record, stage, editable) {
+function stageWorkspace(context, record, stage, editable, statuses) {
   if (!stage) {
     return `<div class="panel cases-stage-placeholder">${caseEmpty(context, 'history', 'ما أول مرحلة؟',
       editable ? 'ضع أول خطوة في مسار المعاملة ثم أضف تفاصيلها ومستنداتها.' : 'لم يُحدّد مسار المعاملة بعد.',
       editable ? action(context, 'إضافة أول مرحلة', 'plus', 'stage-new', 'primary') : '')}</div>`;
   }
-  const statusActions = {
-    pending: ['ابدأ المرحلة', 'clock'],
-    in_progress: ['إكمال المرحلة', 'check'],
-    blocked: ['استئناف المرحلة', 'clock'],
-    completed: ['إعادة فتح المرحلة', 'history'],
-  };
-  const [statusLabel, statusIcon] = statusActions[stage.status] || statusActions.pending;
   const { escape, icon } = context;
   return `<div class="cases-stage-workspace" id="cases-stage-workspace">
     <article class="panel cases-stage-detail" aria-labelledby="cases-stage-title">
@@ -468,7 +454,7 @@ function stageWorkspace(context, record, stage, editable) {
           </div>
           <h2 id="cases-stage-title" tabindex="-1"><bdi>${escape(stage.title)}</bdi></h2>
         </div>
-        ${stageStatus(context, stage.status)}
+        ${workflowStatus(context, statuses, stage.status)}
       </div>
       <dl class="cases-stage-meta">
         ${description(context, 'المسؤول', stage.assignee)}
@@ -479,7 +465,7 @@ function stageWorkspace(context, record, stage, editable) {
       ${stage.description ? `<section class="cases-stage-description"><h3>تفاصيل المرحلة</h3><p dir="auto">${escape(stage.description)}</p></section>` : ''}
       ${stage.notes ? `<section class="cases-stage-notes"><h3>${icon('file', 17)}ملاحظات المتابعة</h3><p dir="auto">${escape(stage.notes)}</p></section>` : ''}
       ${editable ? `<footer class="cases-stage-controls">
-        ${action(context, statusLabel, statusIcon, 'stage-status', stage.status === 'completed' ? 'secondary' : 'primary')}
+        ${action(context, 'تغيير حالة المرحلة', 'chevronDown', 'stage-status', 'primary')}
         ${action(context, 'تعديل المرحلة', 'pencil', 'stage-edit')}
         <details class="cases-stage-menu">
           <summary class="button secondary">ترتيب وحذف${icon('chevronDown', 16)}</summary>
@@ -505,8 +491,8 @@ function historyPanel(context, history, statuses, open) {
       const date = new Date(entry.occurred_at);
       const timestamp = Number.isFinite(date.valueOf()) ? eventDate.format(date) : '';
       const target = [entry.stage_title, entry.file_title].filter(Boolean).map((text) => `<bdi>${escape(text)}</bdi>`);
-      if (entry.event === 'stage_status_changed' && Object.hasOwn(stageStatuses, entry.details?.to)) {
-        target.push(stageStatus(context, entry.details.to));
+      if (entry.event === 'stage_status_changed' && entry.details?.to) {
+        target.push(workflowStatus(context, statuses, entry.details.to));
       }
       if (entry.event === 'case_status_changed') {
         const { from, to } = entry.details ?? {};
@@ -552,7 +538,7 @@ async function renderDetail(context, id, stageId, { statuses, assignees }) {
     const editable = canEdit && !record.archived;
     root.innerHTML = `<div class="cases-view cases-detail">
       ${detailHeader(context, record, statuses, canEdit, admin)}
-      <div class="cases-workspace">${timeline(context, record, activeStage, editable)}${stageWorkspace(context, record, activeStage, editable)}</div>
+      <div class="cases-workspace">${timeline(context, record, activeStage, editable, statuses)}${stageWorkspace(context, record, activeStage, editable, statuses)}</div>
       ${historyPanel(context, record.history, statuses, historyOpen)}
     </div>`;
     const heading = root.querySelector('.cases-detail-header .page-heading h1');
@@ -615,13 +601,20 @@ async function renderDetail(context, id, stageId, { statuses, assignees }) {
           .finally(() => { control.disabled = false; updating = false; });
         break;
       case 'stage-new':
-        stageEditor(context, id, null, (next) => {
+        stageEditor(context, id, statuses, null, (next) => {
           context.go(caseRoute(id, next.changed_id || next.stages.at(-1)?.id));
         });
         break;
-      case 'stage-edit': stageEditor(context, id, activeStage, update); break;
+      case 'stage-edit': stageEditor(context, id, statuses, activeStage, update); break;
       case 'stage-status':
-        patchStage(control, { status: { pending: 'in_progress', in_progress: 'completed', blocked: 'in_progress', completed: 'pending' }[activeStage.status] }, 'تم تحديث حالة المرحلة.');
+        formDialog(context, 'تغيير حالة المرحلة', 'حفظ الحالة',
+          field(context, 'select', 'status', 'حالة المرحلة', activeStage, { values: statuses, required: true, full: true, autofocus: true }),
+          async (form) => {
+            const status = form.elements.status.value;
+            if (status === activeStage.status) return;
+            const next = await context.api(casePath(id, activeStage.id), { method: 'PATCH', body: { status } });
+            return () => { update(next); context.toast('تم تحديث حالة المرحلة.'); };
+          });
         break;
       case 'stage-up': patchStage(control, { position: activeStage.position - 1 }, 'تم تحديث ترتيب المرحلة.'); break;
       case 'stage-down': patchStage(control, { position: activeStage.position + 1 }, 'تم تحديث ترتيب المرحلة.'); break;
@@ -769,11 +762,11 @@ function transferEditor(context, record, assignees, onSave) {
   });
 }
 
-function stageEditor(context, id, stage, onSave) {
+function stageEditor(context, id, statuses, stage, onSave) {
   const fields = [
     field(context, 'text', 'title', 'اسم المرحلة', stage, { max: 200, required: true, full: true, autofocus: true, placeholder: 'مثال: مراجعة الطلب' }),
     field(context, 'text', 'assignee', 'المسؤول عن المرحلة', stage, { max: 150 }),
-    field(context, 'select', 'status', 'حالة المرحلة', stage || { status: 'pending' }, { values: stageOptions }),
+    field(context, 'select', 'status', 'حالة المرحلة', stage || { status: 'pending' }, { values: statuses, required: true, full: true }),
     field(context, 'date', 'due_date', 'الموعد المستهدف', stage, { full: true }),
     field(context, 'textarea', 'description', 'تفاصيل المرحلة', stage, { max: 4000, full: true }),
     field(context, 'textarea', 'notes', 'ملاحظات المتابعة', stage, { max: 4000, full: true }),

@@ -4,7 +4,6 @@ import { DomainError, expiryStatus, normalizeDigits, riyadhDay } from '../../sha
 import { CASE_STATUSES } from './statuses.mjs';
 
 const priorities = ['low', 'normal', 'high', 'urgent'];
-const stageStatuses = ['pending', 'in_progress', 'blocked', 'completed'];
 const workflowStatuses = CASE_STATUSES.map(([key]) => key);
 const listStatuses = ['all', 'open', 'overdue', 'archived', ...workflowStatuses];
 const caseFields = ['title', 'reference', 'category', 'company_id', 'owner', 'department', 'description', 'priority', 'due_date',
@@ -13,7 +12,7 @@ const stageFields = ['title', 'assignee', 'description', 'notes', 'due_date', 's
 const openCase = "status NOT IN ('archived', 'processed', 'completed', 'stopped_by_management', 'unable_to_complete', 'agency_rejected', 'cancelled')";
 const caseOverview = `SELECT o.*, CASE WHEN ${openCase} AND (
   o.due_date < ? OR EXISTS (
-    SELECT 1 FROM case_stages s WHERE s.case_id = o.id AND s.status <> 'completed' AND s.due_date < ?
+    SELECT 1 FROM case_stages s WHERE s.case_id = o.id AND s.status NOT IN ('completed', 'processed') AND s.due_date < ?
   )) THEN 1 ELSE 0 END AS overdue FROM case_overview o`;
 
 function requirePermission(user, mode) {
@@ -60,8 +59,8 @@ function readCase(payload, prior, db) {
   const read = input(payload, prior, errors);
   const archived = Object.hasOwn(payload, 'archived') ? payload.archived : Boolean(prior?.archived);
   if (typeof archived !== 'boolean') errors.archived = 'اختر حالة أرشفة صحيحة.';
-  const workflowStatus = Object.hasOwn(payload, 'status') ? payload.status : prior?.workflow_status ?? null;
-  if (workflowStatus !== null && !workflowStatuses.includes(workflowStatus)) errors.status = 'اختر حالة معاملة صحيحة.';
+  const workflowStatus = Object.hasOwn(payload, 'status') ? payload.status : prior?.workflow_status ?? 'pending';
+  if (!workflowStatuses.includes(workflowStatus)) errors.status = 'اختر حالة معاملة صحيحة.';
   const record = {
     title: read('title', { required: true, max: 200 }),
     reference: read('reference', { max: 120, digits: true }),
@@ -86,7 +85,7 @@ function readStage(payload, prior, now) {
   requireBody(payload);
   const errors = {};
   const read = input(payload, prior, errors);
-  const status = prior || Object.hasOwn(payload, 'status') ? read('status', { required: true, options: stageStatuses }) : 'pending';
+  const status = prior || Object.hasOwn(payload, 'status') ? read('status', { required: true, options: workflowStatuses }) : 'pending';
   const record = {
     title: read('title', { required: true, max: 200 }),
     assignee: read('assignee', { max: 150 }),
@@ -95,7 +94,7 @@ function readStage(payload, prior, now) {
     due_date: readDate(read, errors),
     status,
     started_at: status === 'pending' ? null : prior?.started_at ?? now,
-    completed_at: status === 'completed' ? prior?.completed_at ?? now : null,
+    completed_at: ['completed', 'processed'].includes(status) ? prior?.completed_at ?? now : null,
   };
   if (Object.keys(errors).length) throw validation(errors);
   return record;
@@ -201,7 +200,7 @@ export class Cases {
     const stages = this.db.prepare(`SELECT * FROM case_stages WHERE case_id = ? ORDER BY position`).all(id)
       .map((stage) => ({
         ...stage,
-        overdue: Boolean(!record.archived && stage.status !== 'completed' && stage.due_date && stage.due_date < today),
+        overdue: Boolean(!record.archived && !['completed', 'processed'].includes(stage.status) && stage.due_date && stage.due_date < today),
         files: this.caseFiles.list(stage.id),
       }));
     const history = this.db.prepare(`SELECT id, event, stage_id, stage_title, file_title, actor, occurred_at, details
